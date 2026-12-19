@@ -101,8 +101,7 @@
   <text class="title" x="896" y="450">4. Générer</text>
   <text class="line" x="896" y="476">avec le LLM :</text>
   <text class="line" x="896" y="496">Mistral Small</text>
-  <text class="line" x="896" y="516">(OpenRouter) ou</text>
-  <text class="line" x="896" y="536">Gemma 4 (Ollama)</text>
+  <text class="line" x="896" y="516">(OpenRouter)</text>
 
   <rect class="box" x="994" y="420" width="156" height="130" rx="10"/>
   <text class="title" x="1072" y="450">5. Vérifier</text>

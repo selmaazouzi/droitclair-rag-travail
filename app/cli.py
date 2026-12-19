@@ -97,7 +97,7 @@ async def main_async(questions: Sequence[str] | None, show_passages: bool) -> in
     )
     llm = create_llm_client(settings)
     prompt = load_prompt(settings.prompt_system_version)
-    print(f"{DIM}LLM : {settings.llm_provider} / {llm.model}{RESET}\n")
+    print(f"{DIM}LLM : {llm.model} ({settings.llm_base_url}){RESET}\n")
     try:
         if questions is not None:
             for question in questions:

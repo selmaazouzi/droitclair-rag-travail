@@ -60,7 +60,7 @@ Compléter avec les **fiches pratiques** officielles sur ces thèmes, qui couvre
 | Accès BDD | SQLAlchemy 2 (async) + psycopg 3, migrations Alembic | |
 | Embeddings | `BAAI/bge-m3` via sentence-transformers | Multilingue, dimension 1024, exécutable sur CPU |
 | Reranker | `BAAI/bge-reranker-v2-m3` | Cross-encoder multilingue |
-| LLM | **OpenRouter** par défaut (une clé, de nombreux modèles hébergés ; défaut : `mistralai/mistral-small-3.2-24b-instruct`) ; Ollama en local | Derrière l'interface `LLMClient`. OpenRouter remplace l'API Mistral directe : il donne accès aux modèles Mistral et à beaucoup d'autres pour les comparer en évaluation, et renvoie le coût de chaque appel. En local : `gemma4:12b` (Google Gemma 4, 12 Md de paramètres, ~8 Go), choisi avec **llmfit** comme meilleur modèle officiel pour la machine de développement (Apple M5, 24 Go) en réservant ~11 Go à `bge-m3`, PostgreSQL et le système |
+| LLM | Toute API **compatible OpenAI** (`/chat/completions`), choisie par `LLM_BASE_URL`, `LLM_API_KEY` et `LLM_MODEL` ; par défaut **OpenRouter** (une clé, de nombreux modèles hébergés ; défaut : `mistralai/mistral-small-3.2-24b-instruct`) | Derrière l'interface `LLMClient`, un seul client générique (`openai_compat.py`) : OpenAI, Mistral, Groq, Hugging Face, vLLM… se branchent sans code. Le décompte des tokens est demandé avec l'option standard `stream_options.include_usage`, et à OpenRouter avec son option `usage.include`, qui renvoie aussi le coût ; les autres fournisseurs ne renvoient pas de coût. OpenRouter remplace l'API Mistral directe : il donne accès aux modèles Mistral et à beaucoup d'autres pour les comparer en évaluation, et renvoie le coût de chaque appel. Le client Ollama (modèle local `gemma4:12b`) a été retiré le 19 décembre 2026 : un seul fournisseur à maintenir, et ~13 s par réponse en local contre 2 à 4 s via OpenRouter |
 | Interface | Chainlit | Next.js envisageable plus tard, branché sur la même API |
 | Observabilité | Langfuse | Cloud (offre gratuite) ou auto-hébergé via le docker-compose officiel |
 | Évaluation | RAGAS + LLM-as-judge + métriques maison | |
@@ -138,8 +138,7 @@ droitclair-rag-travail/
 │   │   └── output.py
 │   ├── llm/
 │   │   ├── base.py              # Protocol LLMClient
-│   │   ├── openrouter.py
-│   │   └── ollama.py
+│   │   └── openai_compat.py     # toute API compatible OpenAI (OpenRouter par défaut)
 │   ├── prompts/
 │   │   ├── system_v1.txt
 │   │   ├── rewrite_v1.txt
@@ -511,14 +510,10 @@ LEGIFRANCE_API_URL=https://api.piste.gouv.fr/dila/legifrance/lf-engine-app
 LEGIFRANCE_OAUTH_URL=https://oauth.piste.gouv.fr
 LEGIFRANCE_CLIENT_ID=
 LEGIFRANCE_CLIENT_SECRET=
-LLM_PROVIDER=openrouter         # openrouter | ollama
-OPENROUTER_API_KEY=
-OPENROUTER_MODEL=mistralai/mistral-small-3.2-24b-instruct
-OLLAMA_MODEL=gemma4:12b
+LLM_BASE_URL=https://openrouter.ai/api/v1   # toute API compatible OpenAI
+LLM_API_KEY=
+LLM_MODEL=mistralai/mistral-small-3.2-24b-instruct
 LLM_REWRITE_MODEL=              # reformulation (phase 4) ; vide : même modèle que les réponses
-OLLAMA_BASE_URL=http://localhost:11434
-OLLAMA_NUM_CTX=16384           # contexte demandé à Ollama (son défaut est trop petit)
-OLLAMA_THINK=false              # pas de « réflexion » cachée avant la réponse (10x plus rapide)
 LLM_TEMPERATURE=0.1
 LLM_TIMEOUT_S=300
 EMBEDDING_MODEL=BAAI/bge-m3
@@ -539,6 +534,8 @@ CHUNK_MAX_TOKENS=               # vide : un article = un chunk
 ```
 
 Chaque étape du pipeline doit pouvoir être désactivée par configuration (`ENABLE_RERANK`, `ENABLE_LEXICAL`, `ENABLE_QUERY_REWRITE`) pour les évaluations comparatives.
+
+Cette liste est la configuration **cible**. Un réglage n'entre dans `app/config.py` et `.env.example` qu'avec le code qui s'en sert (décision du 19 décembre 2026) : en phase 3, la recherche lexicale, la fusion RRF, le reranker, la reformulation, les interrupteurs `ENABLE_*`, Langfuse et la limite de débit n'en font pas encore partie. En attendant le reranker, `RERANK_TOP_N` fixe le nombre de passages donnés au LLM.
 
 ## 16. Tests
 

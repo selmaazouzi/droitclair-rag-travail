@@ -25,7 +25,7 @@ DroitClair est un assistant de type **RAG** (*Retrieval-Augmented Generation*) :
 - **Réponses sourcées et vérifiées** : chaque affirmation porte un numéro de source `[n]` ; les citations qui ne renvoient à aucun article fourni sont retirées automatiquement, et les sources citées sont des liens vers Légifrance.
 - **Transparence** : l'interface montre les articles retrouvés et leur score de similarité, le modèle utilisé, le temps de réponse et le coût de chaque question.
 - **Réponse en direct**, mot à mot, grâce au streaming (Server-Sent Events).
-- **Modèle de langage interchangeable** : un modèle hébergé via OpenRouter, ou un modèle local via Ollama, sans changer le code.
+- **Modèle de langage interchangeable** : n'importe quelle API compatible OpenAI (OpenRouter par défaut, OpenAI, Mistral, Hugging Face…), choisie dans `.env` par son URL, sa clé et le nom du modèle, sans changer le code.
 
 Le projet est aussi une démonstration d'**ingénierie LLMOps de bout en bout** : ingestion incrémentale et idempotente, choix techniques documentés et mesurables, tests sur une vraie base de données, intégration continue.
 
@@ -71,8 +71,7 @@ L'étape « 6 articles du Code trouvés » se déplie : on voit ce que le modèl
 | Source des données | API Légifrance (PISTE, DILA) | Source officielle de référence, structure complète du code, mises à jour détectables |
 | Embeddings | `BAAI/bge-m3` (1 024 dimensions), en local | Multilingue, bon en français, accepte des textes longs (8 192 tokens) : un article = un passage, sans découpage |
 | Base vectorielle | PostgreSQL 16 + pgvector | Une seule base pour les documents, la recherche vectorielle et la recherche plein texte (accents ignorés) |
-| LLM hébergé | OpenRouter, `mistralai/mistral-small-3.2-24b-instruct` par défaut | Une clé pour de nombreux modèles, coût réel renvoyé à chaque appel |
-| LLM local | Ollama, `gemma4:12b` | Choisi avec [llmfit](https://github.com/AlexsJones/llmfit) comme meilleur modèle officiel pour la machine de développement (Apple M5, 24 Go) |
+| LLM | Toute API compatible OpenAI ; par défaut OpenRouter, `mistralai/mistral-small-3.2-24b-instruct` | Un seul client générique ; OpenRouter donne une clé pour de nombreux modèles et renvoie le coût réel de chaque appel |
 | API | FastAPI, réponses en Server-Sent Events | Affichage mot à mot, événements typés (passages, texte, sources, statistiques) |
 | Interface | Chainlit | Simple cliente de l'API : aucune logique métier côté interface |
 | Qualité | uv, ruff, mypy `--strict`, pytest, GitHub Actions | Tests sur une vraie base pgvector ; modèles simulés en CI, aucun appel payant |
@@ -85,20 +84,20 @@ Le détail des décisions et de leurs justifications est dans [docs/ARCHITECTURE
 |---|---|
 | Articles indexés | **686** articles en vigueur (455 législatifs, 231 réglementaires), un passage par article |
 | Instantané des textes | version en vigueur au 5 novembre 2026 |
-| Temps de réponse observé | ~2 à 4 s avec `mistral-small-3.2` (OpenRouter) ; ~13 s avec `gemma4:12b` en local |
+| Temps de réponse observé | ~2 à 4 s avec `mistral-small-3.2` (OpenRouter) |
 | Coût observé | de 0,00004 $ à 0,0002 $ par question avec `mistral-small-3.2` |
-| Tests | 162 (133 unitaires, 29 d'intégration sur PostgreSQL) |
+| Tests | 159 (130 unitaires, 29 d'intégration sur PostgreSQL) |
 
 Ces chiffres de temps et de coût proviennent de tests manuels. L'**évaluation chiffrée** de la qualité des réponses, sur un jeu de questions de référence, est la prochaine étape du projet.
 
 ## Démarrage rapide
 
-Prérequis : [uv](https://docs.astral.sh/uv/), Docker, des identifiants [PISTE](https://piste.gouv.fr) (API Légifrance) et une clé [OpenRouter](https://openrouter.ai/keys) ou [Ollama](https://ollama.com).
+Prérequis : [uv](https://docs.astral.sh/uv/), Docker, des identifiants [PISTE](https://piste.gouv.fr) (API Légifrance) et une clé [OpenRouter](https://openrouter.ai/keys) (ou d'une autre API compatible OpenAI).
 
 ```bash
 # 1. Installation et configuration
 uv sync
-cp .env.example .env            # renseigner LEGIFRANCE_CLIENT_ID / _SECRET et OPENROUTER_API_KEY
+cp .env.example .env            # renseigner LEGIFRANCE_CLIENT_ID / _SECRET et LLM_API_KEY
 
 # 2. Base de données
 docker compose -f infra/docker-compose.yml up -d
@@ -118,8 +117,6 @@ cd ui && uv run chainlit run chainlit_app.py --port 8001    # interface → http
 ```
 
 Ou directement dans le terminal : `uv run python -m app.cli chat --passages`.
-
-Pour utiliser un modèle local plutôt qu'OpenRouter : `brew install ollama && brew services start ollama && ollama pull gemma4:12b`, puis `LLM_PROVIDER=ollama` dans `.env`.
 
 ## Tests et qualité
 

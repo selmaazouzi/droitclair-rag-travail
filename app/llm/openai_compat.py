@@ -1,7 +1,9 @@
-"""OpenRouter (https://openrouter.ai): one API key, many hosted models.
+"""Any OpenAI-compatible chat API: OpenRouter (default), OpenAI, Mistral, Groq, Hugging Face...
 
-OpenAI-compatible ``POST /chat/completions``, streamed as server-sent events. The
-final event carries the token usage and the cost of the call.
+``POST {base_url}/chat/completions``, streamed as server-sent events. The final event
+carries the token usage, requested with the standard ``stream_options.include_usage``.
+OpenRouter is asked with its own ``usage.include`` instead, which also reports the
+cost of the call; other providers report no cost (``cost_usd`` stays None).
 """
 
 import json
@@ -12,7 +14,7 @@ import httpx
 
 from app.llm.base import ChatMessage, LLMChunk, LLMError, Usage
 
-OPENROUTER_API_URL = "https://openrouter.ai/api/v1"
+DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 APP_TITLE = "DroitClair"  # shown in the OpenRouter dashboard (optional attribution header)
 
 
@@ -34,22 +36,24 @@ def _usage(data: dict[str, Any]) -> Usage:
     )
 
 
-class OpenRouterClient:
+class OpenAICompatibleClient:
     def __init__(
         self,
         *,
         api_key: str,
         model: str,
-        base_url: str = OPENROUTER_API_URL,
+        base_url: str = DEFAULT_BASE_URL,
         timeout_s: float = 120.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._model = model
+        self._provider = httpx.URL(base_url).host or base_url  # named in error messages
+        self._is_openrouter = self._provider.endswith("openrouter.ai")
+        headers = {"Authorization": f"Bearer {api_key}"}
+        if self._is_openrouter:
+            headers["X-Title"] = APP_TITLE
         self._http = httpx.AsyncClient(
-            base_url=base_url.rstrip("/"),
-            timeout=timeout_s,
-            transport=transport,
-            headers={"Authorization": f"Bearer {api_key}", "X-Title": APP_TITLE},
+            base_url=base_url.rstrip("/"), timeout=timeout_s, transport=transport, headers=headers
         )
 
     @property
@@ -59,18 +63,22 @@ class OpenRouterClient:
     async def stream(
         self, messages: Sequence[ChatMessage], *, temperature: float
     ) -> AsyncIterator[LLMChunk]:
-        body = {
+        body: dict[str, Any] = {
             "model": self._model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "temperature": temperature,
             "stream": True,
-            "usage": {"include": True},  # token counts and cost in the final event
         }
+        # Token counts in the final event (and, for OpenRouter, the cost).
+        if self._is_openrouter:
+            body["usage"] = {"include": True}
+        else:
+            body["stream_options"] = {"include_usage": True}
         try:
             async with self._http.stream("POST", "/chat/completions", json=body) as response:
                 if response.status_code != 200:
                     detail = (await response.aread()).decode(errors="replace")[:300]
-                    raise LLMError(f"OpenRouter HTTP {response.status_code}: {detail}")
+                    raise LLMError(f"{self._provider} HTTP {response.status_code}: {detail}")
                 # Lines starting with ":" are keep-alive comments; only "data:" lines matter.
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
@@ -82,7 +90,7 @@ class OpenRouterClient:
                     if "error" in data:  # errors after the stream has started
                         error = data["error"]
                         message = error.get("message") if isinstance(error, dict) else error
-                        raise LLMError(f"OpenRouter: {message}")
+                        raise LLMError(f"{self._provider}: {message}")
                     choices = data.get("choices") or []
                     delta = (choices[0].get("delta") or {}) if choices else {}
                     text = _delta_text(delta.get("content"))
@@ -91,7 +99,7 @@ class OpenRouterClient:
                     elif text:
                         yield LLMChunk(text=text)
         except httpx.ConnectError as exc:
-            raise LLMError("OpenRouter is not reachable (network?)") from exc
+            raise LLMError(f"{self._provider} is not reachable (network?)") from exc
 
     async def aclose(self) -> None:
         await self._http.aclose()

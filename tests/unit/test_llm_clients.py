@@ -1,4 +1,4 @@
-"""LLM clients against fake HTTP servers: streaming formats, usage, errors. No network."""
+"""OpenAI-compatible LLM client against fake HTTP servers: streams, usage, errors. No network."""
 
 import json
 
@@ -7,90 +7,19 @@ import pytest
 
 from app.config import Settings
 from app.llm import ChatMessage, LLMChunk, LLMError, create_llm_client
-from app.llm.ollama import OllamaClient
-from app.llm.openrouter import OpenRouterClient
+from app.llm.openai_compat import OpenAICompatibleClient
 
 MESSAGES = [ChatMessage("system", "S"), ChatMessage("user", "Q")]
 
 
-async def collect(client: OllamaClient | OpenRouterClient) -> list[LLMChunk]:
+async def collect(client: OpenAICompatibleClient) -> list[LLMChunk]:
     try:
         return [chunk async for chunk in client.stream(MESSAGES, temperature=0.1)]
     finally:
         await client.aclose()
 
 
-# --- Ollama: one JSON object per line -------------------------------------------
-
-
-def ollama_server(lines: list[dict[str, object]], seen: list[httpx.Request]) -> httpx.MockTransport:
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, content="\n".join(json.dumps(x) for x in lines).encode())
-
-    return httpx.MockTransport(handler)
-
-
-async def test_ollama_streams_text_then_usage() -> None:
-    seen: list[httpx.Request] = []
-    lines: list[dict[str, object]] = [
-        {"message": {"role": "assistant", "content": "Deux "}, "done": False},
-        {"message": {"role": "assistant", "content": "", "thinking": "hmm"}, "done": False},
-        {"message": {"role": "assistant", "content": "fois [1]."}, "done": False},
-        {"message": {"content": ""}, "done": True, "prompt_eval_count": 812, "eval_count": 9},
-    ]
-    client = OllamaClient(
-        base_url="http://ollama.test",
-        model="gemma4:12b",
-        num_ctx=16384,
-        transport=ollama_server(lines, seen),
-    )
-
-    chunks = await collect(client)
-
-    assert "".join(c.text for c in chunks) == "Deux fois [1]."
-    assert chunks[-1].usage is not None and chunks[-1].usage.prompt_tokens == 812
-    body = json.loads(seen[0].content)
-    assert seen[0].url.path == "/api/chat"
-    assert body["model"] == "gemma4:12b" and body["stream"] is True
-    assert body["options"] == {"temperature": 0.1, "num_ctx": 16384}
-    assert body["think"] is False  # reasoning disabled by default (latency)
-    assert body["messages"] == [
-        {"role": "system", "content": "S"},
-        {"role": "user", "content": "Q"},
-    ]
-
-
-async def test_ollama_error_in_stream() -> None:
-    client = OllamaClient(
-        base_url="http://ollama.test",
-        model="m",
-        transport=ollama_server([{"error": "model 'm' not found"}], []),
-    )
-    with pytest.raises(LLMError, match="not found"):
-        await collect(client)
-
-
-async def test_ollama_missing_model_says_how_to_download_it() -> None:
-    body = {"error": "model 'gemma4:12b' not found"}
-    transport = httpx.MockTransport(lambda r: httpx.Response(404, json=body))
-    client = OllamaClient(base_url="http://ollama.test", model="gemma4:12b", transport=transport)
-    with pytest.raises(LLMError, match=r"HTTP 404.*ollama pull gemma4:12b"):
-        await collect(client)
-
-
-async def test_ollama_not_running_gives_a_hint() -> None:
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("connection refused", request=request)
-
-    client = OllamaClient(
-        base_url="http://ollama.test", model="m", transport=httpx.MockTransport(refuse)
-    )
-    with pytest.raises(LLMError, match="brew services start ollama"):
-        await collect(client)
-
-
-# --- OpenRouter: server-sent events ---------------------------------------------
+# --- OpenRouter (default): server-sent events, usage and cost ----------------------
 
 
 def sse(*events: object) -> bytes:
@@ -115,10 +44,10 @@ async def test_openrouter_streams_sse_with_usage_and_cost() -> None:
         seen.append(request)
         return httpx.Response(200, content=body)
 
-    client = OpenRouterClient(
+    client = OpenAICompatibleClient(
         api_key="sk-or-test",
         model="mistralai/mistral-small-3.2-24b-instruct",
-        base_url="https://openrouter.test/api/v1",
+        base_url="https://openrouter.ai/api/v1",
         transport=httpx.MockTransport(handler),
     )
     chunks = await collect(client)
@@ -134,42 +63,85 @@ async def test_openrouter_streams_sse_with_usage_and_cost() -> None:
     sent = json.loads(request.content)
     assert sent["model"] == "mistralai/mistral-small-3.2-24b-instruct"
     assert sent["stream"] is True and sent["usage"] == {"include": True}
+    assert "stream_options" not in sent
 
 
 async def test_openrouter_error_after_stream_started() -> None:
     body = sse({"error": {"code": 502, "message": "Provider returned error"}})
     transport = httpx.MockTransport(lambda r: httpx.Response(200, content=body))
-    client = OpenRouterClient(api_key="k", model="m", transport=transport)
+    client = OpenAICompatibleClient(api_key="k", model="m", transport=transport)
     with pytest.raises(LLMError, match="Provider returned error"):
         await collect(client)
 
 
 async def test_openrouter_http_error() -> None:
     transport = httpx.MockTransport(lambda r: httpx.Response(401, text="No auth credentials found"))
-    client = OpenRouterClient(api_key="bad", model="m", transport=transport)
-    with pytest.raises(LLMError, match="HTTP 401"):
+    client = OpenAICompatibleClient(api_key="bad", model="m", transport=transport)
+    with pytest.raises(LLMError, match=r"openrouter\.ai HTTP 401"):
+        await collect(client)
+
+
+# --- Other OpenAI-compatible providers ------------------------------------------------
+
+
+async def test_other_provider_uses_standard_usage_option_and_reports_no_cost() -> None:
+    # OpenAI-style stream: the usage event comes last, with no choices and no cost.
+    body = sse(
+        {"choices": [{"delta": {"content": "Oui [1]."}}]},
+        {"choices": [], "usage": {"prompt_tokens": 1200, "completion_tokens": 40}},
+    )
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=body)
+
+    client = OpenAICompatibleClient(
+        api_key="sk-test",
+        model="gpt-test",
+        base_url="https://api.openai.com/v1",
+        transport=httpx.MockTransport(handler),
+    )
+    chunks = await collect(client)
+
+    assert "".join(c.text for c in chunks) == "Oui [1]."
+    usage = chunks[-1].usage
+    assert usage is not None and (usage.prompt_tokens, usage.completion_tokens) == (1200, 40)
+    assert usage.cost_usd is None
+    request = seen[0]
+    assert request.url == "https://api.openai.com/v1/chat/completions"
+    assert "X-Title" not in request.headers
+    sent = json.loads(request.content)
+    assert sent["stream_options"] == {"include_usage": True} and "usage" not in sent
+
+
+async def test_errors_name_the_provider() -> None:
+    transport = httpx.MockTransport(lambda r: httpx.Response(429, text="Rate limit"))
+    client = OpenAICompatibleClient(
+        api_key="k", model="m", base_url="https://api.mistral.ai/v1", transport=transport
+    )
+    with pytest.raises(LLMError, match=r"api\.mistral\.ai HTTP 429"):
         await collect(client)
 
 
 # --- Factory ------------------------------------------------------------------------
 
 
-def test_factory_builds_ollama(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LLM_PROVIDER", "ollama")
-    monkeypatch.setenv("OLLAMA_MODEL", "gemma4:12b")
+def test_factory_defaults_to_openrouter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_API_KEY", "sk-or-test")
     client = create_llm_client(Settings(_env_file=None))  # type: ignore[call-arg]
-    assert isinstance(client, OllamaClient) and client.model == "gemma4:12b"
-
-
-def test_factory_builds_openrouter(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
-    client = create_llm_client(Settings(_env_file=None))  # type: ignore[call-arg]
-    assert isinstance(client, OpenRouterClient)
+    assert isinstance(client, OpenAICompatibleClient)
     assert client.model == "mistralai/mistral-small-3.2-24b-instruct"
 
 
-def test_factory_requires_an_openrouter_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
-    with pytest.raises(LLMError, match="OPENROUTER_API_KEY"):
+def test_factory_uses_the_configured_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    monkeypatch.setenv("LLM_MODEL", "gpt-test")
+    client = create_llm_client(Settings(_env_file=None))  # type: ignore[call-arg]
+    assert client.model == "gpt-test"
+
+
+def test_factory_requires_an_api_key() -> None:
+    with pytest.raises(LLMError, match="LLM_API_KEY"):
         create_llm_client(Settings(_env_file=None))  # type: ignore[call-arg]

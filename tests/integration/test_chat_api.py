@@ -165,7 +165,7 @@ async def test_unconfigured_llm_sends_an_error_event(
     maker: async_sessionmaker[AsyncSession],
 ) -> None:
     def missing_key() -> LLMClient:
-        raise LLMError("OPENROUTER_API_KEY is not set")
+        raise LLMError("LLM_API_KEY is not set")
 
     async with client_for(maker, missing_key) as client:
         events = await post_chat(client, message=QUESTION)
@@ -173,7 +173,7 @@ async def test_unconfigured_llm_sends_an_error_event(
     assert [e.event for e in events] == ["meta", "error"]
     assert events[1].data == {
         "code": "llm_unavailable",
-        "message": "OPENROUTER_API_KEY is not set",
+        "message": "LLM_API_KEY is not set",
     }
 
 
