@@ -1,13 +1,11 @@
 """Text embeddings (ARCHITECTURE §3.4, §4): one interface, interchangeable implementations.
 
-Used by the ingestion (documents) and, from phase 3, by the API (questions): both
-sides must use the same model, otherwise their vectors are not comparable.
+Used by the ingestion (articles) and by the API (questions): both sides must use the
+same model, otherwise their vectors are not comparable.
 """
 
 import logging
-import os
 from collections.abc import Iterable, Sequence
-from pathlib import Path
 from typing import Any, Protocol
 
 
@@ -23,14 +21,6 @@ class Embedder(Protocol):
         ...
 
     def embed_query(self, text: str) -> list[float]: ...
-
-
-def is_in_hf_cache(model_name: str) -> bool:
-    """True if ``model_name`` (e.g. "BAAI/bge-m3") is already in the Hugging Face cache."""
-    hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
-    hub = Path(os.environ.get("HF_HUB_CACHE", hf_home / "hub"))
-    snapshots = hub / f"models--{model_name.replace('/', '--')}" / "snapshots"
-    return snapshots.is_dir() and any(snapshots.iterdir())
 
 
 def _to_lists(rows: Iterable[Any]) -> list[list[float]]:
@@ -50,17 +40,10 @@ class SentenceTransformerEmbedder:
         logging.getLogger("torch.distributed.elastic.multiprocessing.redirects").setLevel(
             logging.ERROR
         )
-        cached = is_in_hf_cache(model_name)
-        if cached:
-            # Already downloaded: no network call to the Hugging Face Hub (faster start,
-            # works offline, no "unauthenticated requests" warning). Must be set before
-            # huggingface_hub is imported. Process-wide: models used alongside this one
-            # (e.g. the reranker, phase 4) must be in the cache too.
-            os.environ.setdefault("HF_HUB_OFFLINE", "1")
         # Heavy import (torch): only when a real model is needed. Not installed in CI.
         from sentence_transformers import SentenceTransformer
 
-        self._model = SentenceTransformer(model_name, device=device, local_files_only=cached)
+        self._model = SentenceTransformer(model_name, device=device)
         self._model_name = model_name
         self._batch_size = batch_size
         dimension = self._model.get_embedding_dimension()
@@ -75,10 +58,6 @@ class SentenceTransformerEmbedder:
     @property
     def dimension(self) -> int:
         return self._dimension
-
-    @property
-    def device(self) -> str:
-        return str(self._model.device)
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         vectors = self._model.encode_document(

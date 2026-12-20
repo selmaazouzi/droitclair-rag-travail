@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime
 
 from app.config import get_settings
-from app.db.session import dispose_engine, get_sessionmaker
+from app.db import dispose_engine, get_sessionmaker
 from app.embeddings import SentenceTransformerEmbedder
 from ingestion.code_travail import download_code_travail, load_code_travail, snapshot_dir
 from ingestion.index import rebuild_index

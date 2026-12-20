@@ -4,7 +4,7 @@ question -> embed -> top passages -> prompt with numbered sources -> streamed LL
 answer -> citation check. Not yet: input guardrails, query rewriting, lexical search,
 fusion and reranking (phases 4 and 6), Langfuse tracing (phase 3, later).
 
-Yields events so that callers (CLI now, the /chat SSE endpoint later) can stream.
+Yields events so that the /chat SSE endpoint can stream them.
 """
 
 import asyncio
@@ -15,23 +15,18 @@ from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.citations import DISCLAIMER, CitationCheck, check_citations, remove_invalid_citations
 from app.embeddings import Embedder
-from app.guardrails.output import (
-    DISCLAIMER,
-    CitationCheck,
-    check_citations,
-    remove_invalid_citations,
-)
 from app.llm import ChatMessage, LLMClient, Usage
 from app.prompts import Prompt
-from app.retrieval.dense import RetrievedChunk, dense_search
+from app.retrieval import Passage, dense_search
 
 
 @dataclass(frozen=True, slots=True)
 class Source:
     ref: int  # the [n] used in the answer
     title: str
-    article_num: str | None
+    article_num: str
     url: str
     updated: date | None
 
@@ -40,7 +35,7 @@ class Source:
 class AnswerResult:
     answer: str  # invalid citations removed
     sources: tuple[Source, ...]  # passages actually cited
-    passages: tuple[RetrievedChunk, ...]  # everything given to the model
+    passages: tuple[Passage, ...]  # everything given to the model
     citations: CitationCheck
     notice: str
     usage: Usage | None
@@ -51,7 +46,7 @@ class AnswerResult:
 
 @dataclass(frozen=True, slots=True)
 class RetrievalDone:
-    passages: tuple[RetrievedChunk, ...]
+    passages: tuple[Passage, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,9 +62,7 @@ class Done:
 PipelineEvent = RetrievalDone | Token | Done
 
 
-def build_messages(
-    prompt: Prompt, question: str, passages: Sequence[RetrievedChunk]
-) -> list[ChatMessage]:
+def build_messages(prompt: Prompt, question: str, passages: Sequence[Passage]) -> list[ChatMessage]:
     """System prompt, then the numbered passages [1]..[n] and the question."""
     sources = "\n\n".join(f"[{i}] {p.content}" for i, p in enumerate(passages, start=1))
     user = f"<sources>\n{sources}\n</sources>\n\nQuestion : {question}"
@@ -113,7 +106,7 @@ async def answer_question(
             title=passages[ref - 1].title,
             article_num=passages[ref - 1].article_num,
             url=passages[ref - 1].url,
-            updated=passages[ref - 1].source_updated or passages[ref - 1].valid_from,
+            updated=passages[ref - 1].valid_from,
         )
         for ref in citations.cited
     )

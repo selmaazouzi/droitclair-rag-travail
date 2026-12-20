@@ -97,8 +97,6 @@ uv run uvicorn app.main:app --reload                       # API      → http:/
 cd ui && uv run chainlit run chainlit_app.py --port 8001    # interface → http://localhost:8001
 ```
 
-Ou directement dans le terminal : `uv run python -m app.cli chat --passages`.
-
 ## Tests et qualité
 
 ```bash

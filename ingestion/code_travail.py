@@ -43,10 +43,6 @@ class Article:
         return f"Article {self.article_num}"
 
     @property
-    def hierarchy_path(self) -> str:
-        return " > ".join((*self.hierarchy, self.title))
-
-    @property
     def text(self) -> str:
         """The indexed text: a header naming the article and its place in the code, then
         one alinéa per line, then the nota."""

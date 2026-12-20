@@ -5,8 +5,7 @@ import json
 import httpx
 import pytest
 
-from app.llm import ChatMessage, LLMChunk, LLMError
-from app.llm.openai_compat import OpenAICompatibleClient
+from app.llm import ChatMessage, LLMChunk, LLMError, OpenAICompatibleClient
 
 MESSAGES = [ChatMessage("system", "S"), ChatMessage("user", "Q")]
 

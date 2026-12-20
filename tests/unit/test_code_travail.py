@@ -160,7 +160,6 @@ def test_indexed_text_has_header_alineas_and_nota() -> None:
         paragraphs=("A.", "B."),
         nota="En vigueur en 2018.",
     )
-    assert article.hierarchy_path == "Partie législative > Section 4 : Rupture > Article L1237-19"
     assert article.text.splitlines() == [
         "[Code du travail — Article L1237-19]",
         "Partie législative > Section 4 : Rupture",

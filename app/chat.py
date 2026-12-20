@@ -21,12 +21,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
-from app.db.session import get_sessionmaker
+from app.db import get_sessionmaker
 from app.embeddings import Embedder, SentenceTransformerEmbedder
 from app.llm import LLMClient, LLMError, create_llm_client
 from app.pipeline import AnswerResult, Done, RetrievalDone, Token, answer_question
 from app.prompts import Prompt, load_prompt
-from app.retrieval.dense import RetrievedChunk
+from app.retrieval import Passage
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +79,7 @@ def _sse(event: str, data: object) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-def _passage_payload(ref: int, passage: RetrievedChunk) -> dict[str, Any]:
+def _passage_payload(ref: int, passage: Passage) -> dict[str, Any]:
     body = passage.content.split("\n", 2)[-1]  # without the 2-line header
     return {
         "ref": ref,

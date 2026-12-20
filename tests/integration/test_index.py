@@ -3,10 +3,10 @@
 from collections.abc import AsyncIterator, Sequence
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.db.models import Chunk, Document
+from app.db import Article as ArticleRow
 from ingestion.code_travail import Article
 from ingestion.index import rebuild_index
 from tests.fakes import FakeEmbedder
@@ -32,28 +32,27 @@ async def rebuild(
     await session.commit()
 
 
-async def article_nums(session: AsyncSession) -> list[str | None]:
-    return list(await session.scalars(select(Document.article_num).order_by(Document.article_num)))
+async def stored(session: AsyncSession) -> list[ArticleRow]:
+    return list(await session.scalars(select(ArticleRow).order_by(ArticleRow.article_num)))
 
 
-async def test_rebuild_stores_one_embedded_chunk_per_article(session: AsyncSession) -> None:
+async def test_rebuild_stores_every_article_with_its_vector(session: AsyncSession) -> None:
     await rebuild(session, DOCS)
 
-    assert await article_nums(session) == ["L1221-19", "L1237-19", "L1243-13"]
-    chunks = list(await session.scalars(select(Chunk).order_by(Chunk.content)))
-    assert len(chunks) == 3
-    assert chunks[0].content.startswith("[Code du travail — Article L1221-19]")
-    assert {c.embedding_model for c in chunks} == {"fake-bow"}
+    rows = await stored(session)
+    assert [r.article_num for r in rows] == ["L1221-19", "L1237-19", "L1243-13"]
+    assert rows[0].content.startswith("[Code du travail — Article L1221-19]")
+    assert {r.embedding_model for r in rows} == {"fake-bow"}
+    assert all(len(r.embedding) == 1024 for r in rows)
 
 
 async def test_rebuild_replaces_the_previous_index(session: AsyncSession) -> None:
     await rebuild(session, DOCS)
     await rebuild(session, [article("L1221-19", "Nouvelle rédaction."), DOCS[1]])
 
-    assert await article_nums(session) == ["L1221-19", "L1243-13"]
-    assert await session.scalar(select(func.count()).select_from(Chunk)) == 2
-    contents = list(await session.scalars(select(Chunk.content)))
-    assert any("Nouvelle rédaction." in c for c in contents)
+    rows = await stored(session)
+    assert [r.article_num for r in rows] == ["L1221-19", "L1243-13"]
+    assert "Nouvelle rédaction." in rows[0].content
 
 
 async def test_rejects_a_model_with_the_wrong_dimension(session: AsyncSession) -> None:

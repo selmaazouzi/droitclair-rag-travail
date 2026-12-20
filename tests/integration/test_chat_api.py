@@ -6,7 +6,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.api.chat import ChatServices, get_chat_services, get_chat_sessionmaker
+from app.chat import ChatServices, get_chat_services, get_chat_sessionmaker
 from app.llm import ChatMessage, LLMChunk, LLMClient, LLMError
 from app.main import create_app
 from app.prompts import load_prompt

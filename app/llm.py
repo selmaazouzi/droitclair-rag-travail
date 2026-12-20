@@ -1,21 +1,72 @@
-"""Any OpenAI-compatible chat API: OpenRouter (default), OpenAI, Mistral, Groq, Hugging Face...
+"""LLM client (ARCHITECTURE §3.4): any OpenAI-compatible chat API behind ``LLMClient``.
 
-``POST {base_url}/chat/completions``, streamed as server-sent events. The final event
-carries the token usage, requested with the standard ``stream_options.include_usage``.
-OpenRouter is asked with its own ``usage.include`` instead, which also reports the
-cost of the call; other providers report no cost (``cost_usd`` stays None).
+OpenRouter (default), OpenAI, Mistral, Groq, Hugging Face...: ``POST {base_url}/chat/completions``,
+streamed as server-sent events. The final event carries the token usage, requested with
+the standard ``stream_options.include_usage``. OpenRouter is asked with its own
+``usage.include`` instead, which also reports the cost of the call; other providers
+report no cost (``cost_usd`` stays None).
 """
 
 import json
 from collections.abc import AsyncIterator, Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol
 
 import httpx
 
-from app.llm.base import ChatMessage, LLMChunk, LLMError, Usage
+from app.config import Settings
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 APP_TITLE = "DroitClair"  # shown in the OpenRouter dashboard (optional attribution header)
+
+Role = Literal["system", "user", "assistant"]
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class ChatMessage:
+    role: Role
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
+class Usage:
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cost_usd: float | None = None  # reported by some APIs (OpenRouter); None otherwise
+
+
+@dataclass(frozen=True, slots=True)
+class LLMChunk:
+    """A piece of streamed answer; the last chunk carries the token usage."""
+
+    text: str = ""
+    usage: Usage | None = None
+
+
+class LLMClient(Protocol):
+    @property
+    def model(self) -> str: ...
+
+    def stream(
+        self, messages: Sequence[ChatMessage], *, temperature: float
+    ) -> AsyncIterator[LLMChunk]: ...
+
+    async def aclose(self) -> None: ...
+
+
+def create_llm_client(settings: Settings) -> LLMClient:
+    if settings.llm_api_key is None:
+        raise LLMError("LLM_API_KEY is not set in .env.")
+    return OpenAICompatibleClient(
+        api_key=settings.llm_api_key.get_secret_value(),
+        model=settings.llm_model,
+        base_url=settings.llm_base_url,
+        timeout_s=settings.llm_timeout_s,
+    )
 
 
 def _delta_text(content: Any) -> str:

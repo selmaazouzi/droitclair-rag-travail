@@ -1,6 +1,6 @@
 import pytest
 
-from app.guardrails.output import check_citations, remove_invalid_citations
+from app.citations import check_citations, remove_invalid_citations
 
 
 def test_valid_citations_in_order_of_first_appearance() -> None:

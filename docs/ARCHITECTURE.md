@@ -60,7 +60,7 @@ Compléter avec les **fiches pratiques** officielles sur ces thèmes, qui couvre
 | Accès BDD | SQLAlchemy 2 (async) + psycopg 3 | Pas de migrations : les tables sont recréées par `ingestion.cli index` (§8) |
 | Embeddings | `BAAI/bge-m3` via sentence-transformers | Multilingue, dimension 1024, exécutable sur CPU |
 | Reranker | `BAAI/bge-reranker-v2-m3` | Cross-encoder multilingue |
-| LLM | Toute API **compatible OpenAI** (`/chat/completions`), choisie par `LLM_BASE_URL`, `LLM_API_KEY` et `LLM_MODEL` ; par défaut **OpenRouter** (une clé, de nombreux modèles hébergés ; défaut : `mistralai/mistral-small-3.2-24b-instruct`) | Derrière l'interface `LLMClient`, un seul client générique (`openai_compat.py`) : OpenAI, Mistral, Groq, Hugging Face, vLLM… se branchent sans code. Le décompte des tokens est demandé avec l'option standard `stream_options.include_usage`, et à OpenRouter avec son option `usage.include`, qui renvoie aussi le coût ; les autres fournisseurs ne renvoient pas de coût. OpenRouter remplace l'API Mistral directe : il donne accès aux modèles Mistral et à beaucoup d'autres pour les comparer en évaluation, et renvoie le coût de chaque appel. Le client Ollama (modèle local `gemma4:12b`) a été retiré le 19 décembre 2026 : un seul fournisseur à maintenir, et ~13 s par réponse en local contre 2 à 4 s via OpenRouter |
+| LLM | Toute API **compatible OpenAI** (`/chat/completions`), choisie par `LLM_BASE_URL`, `LLM_API_KEY` et `LLM_MODEL` ; par défaut **OpenRouter** (une clé, de nombreux modèles hébergés ; défaut : `mistralai/mistral-small-3.2-24b-instruct`) | Derrière l'interface `LLMClient`, un seul client générique (`app/llm.py`) : OpenAI, Mistral, Groq, Hugging Face, vLLM… se branchent sans code. Le décompte des tokens est demandé avec l'option standard `stream_options.include_usage`, et à OpenRouter avec son option `usage.include`, qui renvoie aussi le coût ; les autres fournisseurs ne renvoient pas de coût. OpenRouter remplace l'API Mistral directe : il donne accès aux modèles Mistral et à beaucoup d'autres pour les comparer en évaluation, et renvoie le coût de chaque appel. Le client Ollama (modèle local `gemma4:12b`) a été retiré le 19 décembre 2026 : un seul fournisseur à maintenir, et ~13 s par réponse en local contre 2 à 4 s via OpenRouter |
 | Interface | Chainlit | Next.js envisageable plus tard, branché sur la même API |
 | Observabilité | Langfuse | Cloud (offre gratuite) ou auto-hébergé via le docker-compose officiel |
 | Évaluation | RAGAS + LLM-as-judge + métriques maison | |
@@ -116,35 +116,26 @@ droitclair-rag-travail/
 │   ├── html_text.py             # HTML des articles -> alinéas
 │   ├── fiches.py                # chargement fiches pratiques (plus tard)
 │   └── index.py                 # embeddings + reconstruction de l'index
-├── app/
+├── app/                         # un fichier par brique ; un dossier seulement quand il en faut plusieurs
 │   ├── __init__.py
-│   ├── main.py                  # création de l'app FastAPI
+│   ├── main.py                  # création de l'app FastAPI, GET /health
 │   ├── config.py                # Pydantic Settings
-│   ├── api/
-│   │   ├── chat.py              # POST /chat (SSE)
-│   │   ├── feedback.py          # POST /feedback
-│   │   └── health.py
+│   ├── chat.py                  # POST /chat (SSE)
+│   ├── feedback.py              # POST /feedback (plus tard)
 │   ├── pipeline.py              # orchestration d'une requête
-│   ├── retrieval/
-│   │   ├── lexical.py
-│   │   ├── dense.py
-│   │   └── fusion.py            # Reciprocal Rank Fusion
-│   ├── rerank.py
-│   ├── query_rewrite.py
-│   ├── guardrails/
-│   │   ├── input.py
-│   │   └── output.py
-│   ├── llm/
-│   │   ├── base.py              # Protocol LLMClient
-│   │   └── openai_compat.py     # toute API compatible OpenAI (OpenRouter par défaut)
+│   ├── retrieval.py             # recherche vectorielle (puis lexicale et fusion RRF, phase 4)
+│   ├── rerank.py                # (plus tard)
+│   ├── query_rewrite.py         # (plus tard)
+│   ├── citations.py             # garde-fou de sortie : vérification des citations
+│   ├── input_guards.py          # garde-fous d'entrée (plus tard)
+│   ├── llm.py                   # interface LLMClient + client compatible OpenAI (OpenRouter par défaut)
+│   ├── embeddings.py            # bge-m3 local
+│   ├── db.py                    # table articles, moteur et sessions
 │   ├── prompts/
 │   │   ├── system_v1.txt
 │   │   ├── rewrite_v1.txt
 │   │   └── scope_classifier_v1.txt
-│   ├── db/
-│   │   ├── models.py
-│   │   └── session.py
-│   └── tracing.py               # intégration Langfuse
+│   └── tracing.py               # intégration Langfuse (plus tard)
 ├── ui/
 │   ├── chainlit_app.py          # client de l'API, aucune logique métier
 │   ├── sse_client.py            # lecture du flux SSE (testable sans Chainlit)
@@ -198,7 +189,7 @@ Le dépôt `SocialGouv/legi-data` (copie JSON quotidienne du Code) a été écar
 
 - **Article** (`/consult/getArticle`, corps `{"id": <id de version>}`) : `texte` est du texte brut où les sauts d'alinéa sont perdus ; `texteHtml` sépare les alinéas par `<br/>` : c'est lui qui est converti en texte, un alinéa par ligne (9.3). `nota` contient des précisions d'entrée en vigueur. `context.titresTM` donne la hiérarchie de l'article.
 - Les dates d'article (`dateDebut`, `dateFin`) sont en millisecondes depuis l'epoch ; `32472144000000` (2999-01-01) signifie « sans date de fin ».
-- `documents.source_id` reçoit le `cid` de l'article : stable d'une version à l'autre, il identifie l'article quelle que soit sa version.
+- `articles.source_id` reçoit le `cid` de l'article : stable d'une version à l'autre, il identifie l'article quelle que soit sa version.
 - `GET /consult/ping` répond `pong` en `text/plain` et renvoie une erreur 500 si la requête envoie `Accept: application/json`.
 - Débit : l'extraction de SocialGouv se limite à environ 20 requêtes par seconde avec relances automatiques. On adopte la même prudence (environ 700 appels pour le périmètre, soit moins d'une minute).
 
@@ -207,34 +198,21 @@ Le dépôt `SocialGouv/legi-data` (copie JSON quotidienne du Code) a été écar
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 
-CREATE TABLE documents (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    source_type     TEXT NOT NULL,            -- 'article' | 'fiche_sp' | 'fiche_travail'
-    source_id       TEXT NOT NULL UNIQUE,     -- ex. LEGIARTI..., identifiant de fiche
-    article_num     TEXT,                     -- ex. 'L1237-19' (NULL pour les fiches)
-    title           TEXT NOT NULL,
-    hierarchy_path  TEXT NOT NULL,            -- ex. 'Partie législative > ... > Article L1237-19'
+CREATE TABLE articles (
+    source_id       TEXT PRIMARY KEY,         -- cid Légifrance, stable d'une version à l'autre
+    article_num     TEXT NOT NULL,            -- ex. 'L1237-19'
+    title           TEXT NOT NULL,            -- ex. 'Article L1237-19'
     url             TEXT NOT NULL,
-    valid_from      DATE,                     -- début de vigueur (articles)
-    source_updated  DATE,                     -- date de mise à jour (fiches)
-    ingested_at     TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX ON documents (article_num);
-
-CREATE TABLE chunks (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    document_id     UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    chunk_index     INT NOT NULL,
-    content         TEXT NOT NULL,            -- texte avec en-tête hiérarchique
+    valid_from      DATE,                     -- début de vigueur
+    content         TEXT NOT NULL,            -- texte indexé : en-tête hiérarchique, alinéas, note
     embedding       vector(1024) NOT NULL,
-    embedding_model TEXT NOT NULL,            -- modèle qui a produit le vecteur
-    UNIQUE (document_id, chunk_index)
+    embedding_model TEXT NOT NULL             -- modèle qui a produit le vecteur
 );
 ```
 
-**Pas de migrations** (décision du 20 décembre 2026) : le schéma est celui des modèles SQLAlchemy (`app/db/models.py`). `ingestion.cli index` supprime et recrée les deux tables, puis les remplit, dans une seule transaction (§9.4) : tout leur contenu se recalcule à partir de l'instantané local. Les tables `conversations` et `messages`, qui enregistraient chaque question et chaque réponse sans être relues, ont été supprimées avec Alembic : les retours des utilisateurs et l'historique des échanges passeront par Langfuse (§13), l'historique d'une conversation par l'interface (§10). La colonne `tsv`, son index GIN et la configuration `french_unaccent`, inutilisés tant que la recherche lexicale n'existe pas, ont été retirés : ils reviendront avec elle (phase 4).
+**Une seule table, sans migrations** (décisions du 20 décembre 2026) : un article donne exactement un passage, donc une ligne de `articles` ; les anciennes tables `documents` et `chunks` (reliées par une clé étrangère, avec `source_type`, `source_updated`, `hierarchy_path`, `chunk_index`) sont fusionnées. Le schéma est celui du modèle SQLAlchemy (`app/db.py`). `ingestion.cli index` supprime et recrée la table, puis la remplit, dans une seule transaction (§9.4) : tout son contenu se recalcule à partir de l'instantané local. Deux tables reviendront si un document doit produire plusieurs passages (fiches). Les tables `conversations` et `messages`, qui enregistraient chaque question et chaque réponse sans être relues, ont été supprimées avec Alembic : les retours des utilisateurs et l'historique des échanges passeront par Langfuse (§13), l'historique d'une conversation par l'interface (§10). La colonne `tsv`, son index GIN et la configuration `french_unaccent`, inutilisés tant que la recherche lexicale n'existe pas, ont été retirés : ils reviendront avec elle (phase 4).
 
-**Pas d'index vectoriel** (décision du 20 décembre 2026) : la recherche compare la question à **tous** les chunks. Avec moins d'un millier de chunks, ce parcours prend quelques millisecondes et ne rate jamais le chunk le plus proche, alors qu'un index HNSW est approximatif. L'index HNSW initial n'était d'ailleurs pas utilisé par PostgreSQL, à cause du filtre sur `embedding_model`. À ajouter si le corpus dépasse quelques dizaines de milliers de chunks.
+**Pas d'index vectoriel** (décision du 20 décembre 2026) : la recherche compare la question à **tous** les articles. Avec moins d'un millier d'articles, ce parcours prend quelques millisecondes et ne rate jamais le plus proche, alors qu'un index HNSW est approximatif. L'index HNSW initial n'était d'ailleurs pas utilisé par PostgreSQL, à cause du filtre sur `embedding_model`. À ajouter si le corpus dépasse quelques dizaines de milliers de passages.
 
 ## 9. Pipeline d'ingestion
 
@@ -303,8 +281,8 @@ NOTA : <note de l'article, s'il y en a une>
 ### 9.4 Reconstruction de l'index
 
 1. Vectoriser le texte de chaque article avec le modèle configuré (`EMBEDDING_MODEL`, par défaut `bge-m3`) ; les vecteurs sont normalisés (similarité cosinus). Le modèle d'une autre dimension que la colonne (1024) est refusé.
-2. Dans **une seule transaction** : supprimer et recréer les tables `documents` et `chunks` à partir des modèles SQLAlchemy (§8), puis insérer chaque article et son chunk avec son vecteur et `embedding_model`. L'API continue de répondre avec l'ancien index jusqu'à la validation ; une erreur laisse l'ancien index intact.
-3. La recherche ne compare que les chunks vectorisés par le modèle configuré : changer `EMBEDDING_MODEL` impose de relancer `index`, sans jamais mélanger deux modèles.
+2. Dans **une seule transaction** : supprimer et recréer la table `articles` à partir du modèle SQLAlchemy (§8), puis insérer chaque article avec son texte, son vecteur et `embedding_model`. L'API continue de répondre avec l'ancien index jusqu'à la validation ; une erreur laisse l'ancien index intact.
+3. La recherche ne compare que les articles vectorisés par le modèle configuré : changer `EMBEDDING_MODEL` impose de relancer `index`, sans jamais mélanger deux modèles.
 4. Le groupe de dépendances `ml` (sentence-transformers, torch) n'est pas installé en CI, où le modèle est simulé.
 5. Une source incomplète ne peut pas vider l'index : `index` refuse un instantané dont un article du sommaire manque sur le disque, et `fetch` échoue sans écrire de sommaire si l'API est en panne.
 

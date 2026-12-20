@@ -3,7 +3,7 @@
 > Description de chaque fichier de code **existant**, tenue à jour à chaque création ou suppression de fichier.
 > La structure **cible** du projet (fichiers prévus dans les phases suivantes) est décrite dans [ARCHITECTURE.md §6](ARCHITECTURE.md#6-structure-du-dépôt).
 
-Dernière mise à jour : 20 décembre 2026 (ingestion simplifiée : `fetch` puis `index`, qui recrée et remplit les tables ; `sources/` remonté dans `ingestion/` ; suppression de `documents.py`, `chunking.py`, `filters.py`, `normalize.py`, `embed.py` ; tests réduits aux nécessaires ; suppression d'Alembic (`infra/alembic/`, `test_schema.py`) et des tables `conversations` et `messages`).
+Dernière mise à jour : 20 décembre 2026 (simplification : ingestion en deux commandes `fetch` et `index` ; une seule table `articles`, sans migrations ni Alembic ; plus de `conversations` / `messages` ; dossiers à un seul fichier regroupés (`app/llm.py`, `app/db.py`, `app/retrieval.py`, `app/citations.py`, `app/chat.py`) ; `/health` dans `app/main.py` ; suppression de `app/cli.py` ; tests réduits aux nécessaires).
 
 ## Vue d'ensemble
 
@@ -24,26 +24,17 @@ droitclair-rag-travail/
 | Fichier | Rôle |
 |---|---|
 | `app/__init__.py` | Marque le dossier comme package Python. |
-| `app/cli.py` | Test manuel du chatbot : `python -m app.cli ask "question"` ou `chat` (plusieurs questions). Affiche la réponse en direct, les sources citées, les avertissements de citation, la latence et les tokens ; `--passages` montre les passages donnés au modèle. |
-| `app/pipeline.py` | Orchestration d'une question (version phase 3) : vectorise la question, cherche les passages les plus proches, construit le prompt avec les sources numérotées, diffuse la réponse du LLM, vérifie les citations. Émet des événements (passages, morceaux de texte, résultat final) réutilisables par la future route `/chat`. |
-| `app/main.py` | Crée l'application FastAPI (`create_app`), branche les routes (`/health`, `/chat`), ferme le pool de connexions à l'arrêt. Point d'entrée : `uvicorn app.main:app`. |
+| `app/main.py` | Crée l'application FastAPI (`create_app`) : route `POST /chat` et `GET /health` (200 si la base répond, 503 sinon) ; ferme le pool de connexions à l'arrêt. Point d'entrée : `uvicorn app.main:app`. |
+| `app/chat.py` | `POST /chat` : répond à une question en flux SSE (événements `passages`, `token`, `sources`, `notice`, `done`, `error`). Rien n'est enregistré : chaque question est traitée indépendamment. Simple couche au-dessus de `app/pipeline.py` ; le modèle d'embedding est chargé à la première question. |
+| `app/pipeline.py` | Orchestration d'une question : vectorise la question, cherche les passages les plus proches, construit le prompt avec les sources numérotées, diffuse la réponse du LLM, vérifie les citations. Émet des événements (passages, morceaux de texte, résultat final) que `/chat` transmet en SSE. |
+| `app/retrieval.py` | Recherche vectorielle pgvector : compare la question à tous les articles (similarité cosinus, sans index) et garde les plus proches, seulement parmi ceux vectorisés par le même modèle. |
+| `app/citations.py` | Vérification des citations [n] (valides, inexistantes, réponse sans citation), retrait des citations inexistantes, texte d'avertissement. |
+| `app/llm.py` | Interface `LLMClient` et ses types (message, morceau de réponse, tokens et coût, erreur) ; client générique pour toute API compatible OpenAI (OpenRouter par défaut, OpenAI, Mistral, Hugging Face…) : `/chat/completions` en flux SSE, tokens de chaque appel (et coût avec OpenRouter), erreurs nommant le fournisseur ; `create_llm_client` le construit à partir de `LLM_BASE_URL`, `LLM_API_KEY` et `LLM_MODEL`. |
+| `app/embeddings.py` | Interface `Embedder` (texte -> vecteur) et son implémentation locale `SentenceTransformerEmbedder` (`bge-m3`, 1024 dimensions, GPU Apple détecté automatiquement). Partagée par l'ingestion (articles) et par l'API (questions). |
+| `app/db.py` | Table `articles` (un article par ligne : numéro, titre, URL, date d'entrée en vigueur, texte indexé, vecteur et modèle qui l'a produit) : c'est le schéma lui-même, sans migrations, recréé par `ingestion.cli index` ; moteur et sessions PostgreSQL asynchrones, créés au premier usage. |
 | `app/config.py` | Tous les réglages, lus depuis les variables d'environnement et `.env` (Pydantic Settings) : base de données, identifiants Légifrance, dossier `data/`, modèle d'embedding (nom, appareil, taille des lots), LLM, nombre de passages donnés au LLM, version du prompt. Seuls les réglages utilisés par le code y figurent. Une variable vide (`KEY=`) vaut « non définie ». |
-| `app/embeddings.py` | Interface `Embedder` (texte -> vecteur) et son implémentation locale `SentenceTransformerEmbedder` (`bge-m3`, 1024 dimensions, GPU Apple détecté automatiquement). Partagée par l'ingestion (documents) et, en phase 3, par l'API (questions). |
-| `app/llm/__init__.py` | Point d'entrée des clients LLM : `create_llm_client` construit le client compatible OpenAI à partir de `LLM_BASE_URL`, `LLM_API_KEY` et `LLM_MODEL`. |
-| `app/llm/base.py` | Interface commune `LLMClient` (réponse diffusée morceau par morceau) et types : message, morceau, consommation de tokens et coût, erreur. |
-| `app/llm/openai_compat.py` | Client générique pour toute API compatible OpenAI (OpenRouter par défaut, OpenAI, Mistral, Hugging Face…) : `/chat/completions` en flux SSE, tokens de chaque appel (et coût avec OpenRouter), erreurs nommant le fournisseur, y compris en cours de flux. |
 | `app/prompts/__init__.py` | Chargement des prompts versionnés (`load_prompt("system_v1")`). |
 | `app/prompts/system_v1.txt` | Prompt système v1 (ARCHITECTURE §10.2) : répondre uniquement à partir des sources, citer [n], ne rien inventer. |
-| `app/retrieval/__init__.py` | Package de la recherche de passages. |
-| `app/retrieval/dense.py` | Recherche vectorielle pgvector : compare la question à tous les chunks (similarité cosinus, sans index) et garde les plus proches, seulement parmi ceux vectorisés par le même modèle. |
-| `app/guardrails/__init__.py` | Package des garde-fous. |
-| `app/guardrails/output.py` | Vérification des citations [n] (valides, inexistantes, réponse sans citation), retrait des citations inexistantes, texte d'avertissement. |
-| `app/api/__init__.py` | Package des routes HTTP. |
-| `app/api/chat.py` | `POST /chat` : répond à une question en flux SSE (événements `passages`, `token`, `sources`, `notice`, `done`, `error`). Rien n'est enregistré : chaque question est traitée indépendamment. Simple couche au-dessus de `app/pipeline.py` ; le modèle d'embedding est chargé à la première question. |
-| `app/api/health.py` | `GET /health` : vérifie la connexion à la base, répond 200 ou 503. |
-| `app/db/__init__.py` | Package base de données. |
-| `app/db/models.py` | Modèles SQLAlchemy des tables `documents` et `chunks` (texte, vecteur et modèle qui l'a produit) : c'est le schéma lui-même, sans migrations ; les tables sont recréées par `ingestion.cli index`. |
-| `app/db/session.py` | Moteur et sessions PostgreSQL asynchrones, créés au premier usage ; `get_session` fournit une session par requête HTTP. |
 
 ## `ingestion/` — chaîne d'ingestion
 
@@ -54,9 +45,9 @@ Deux commandes : `fetch` (API Légifrance -> `data/`, seule étape réseau) puis
 | `ingestion/__init__.py` | Package de l'ingestion. |
 | `ingestion/cli.py` | Commandes `python -m ingestion.cli fetch` (télécharge les articles du périmètre) et `index` (reconstruit l'index avec `bge-m3`, environ une minute). |
 | `ingestion/html_text.py` | Conversion du HTML Légifrance en alinéas de texte brut (paragraphes, sauts de ligne, liens, tableau ligne par ligne). |
-| `ingestion/index.py` | `rebuild_index` : vectorise tous les articles, puis supprime et recrée les tables (`recreate_tables`) et les remplit, en une seule transaction ; l'API répond avec l'ancien index jusqu'à la fin. |
+| `ingestion/index.py` | `rebuild_index` : vectorise tous les articles, puis supprime et recrée la table `articles` (`recreate_tables`) et la remplit, en une seule transaction ; l'API répond avec l'ancien index jusqu'à la fin. |
 | `ingestion/legifrance.py` | Client de l'API Légifrance (PISTE) : un jeton OAuth par session, quelques requêtes à la fois, relances automatiques (429, 5xx, réseau) ; routes `tableMatieres` (sommaire) et `getArticle`. |
-| `ingestion/code_travail.py` | Spécifique au Code du travail : `Article` (un article tel qu'indexé, avec son texte : en-tête, alinéas, note), parcours du sommaire, filtre du périmètre (L, R, D 122x à 124x, en vigueur), lecture d'un article brut (`parse_article`), téléchargement de l'instantané (`fetch`) et lecture de l'instantané (`index`). |
+| `ingestion/code_travail.py` | Spécifique au Code du travail : `Article` (un article lu dans l'instantané, avec son texte indexé : en-tête, alinéas, note), parcours du sommaire, filtre du périmètre (L, R, D 122x à 124x, en vigueur), lecture d'un article brut (`parse_article`), téléchargement de l'instantané (`fetch`) et lecture de l'instantané (`index`). |
 
 ## `ui/` — interface
 
@@ -94,11 +85,11 @@ Deux commandes : `fetch` (API Légifrance -> `data/`, seule étape réseau) puis
 | `tests/unit/test_prompts_and_messages.py` | Construction du message envoyé au LLM, avec les sources numérotées. |
 | `tests/unit/test_llm_clients.py` | Client compatible OpenAI face à de faux serveurs : OpenRouter (tokens et coût) et autre fournisseur (option standard, pas de coût), erreur HTTP, erreur en cours de flux. |
 | `tests/unit/test_legifrance_client.py` | Client API avec un faux serveur : jeton, relances, erreurs. |
-| `tests/integration/conftest.py` | Base de test réelle (`TEST_DATABASE_URL`, nom en `_test` obligatoire) : schéma remis à zéro, puis tables créées comme le fait `ingestion.cli index`. |
+| `tests/integration/conftest.py` | Base de test réelle (`TEST_DATABASE_URL`, nom en `_test` obligatoire) : schéma remis à zéro, puis table créée comme le fait `ingestion.cli index`. |
 | `tests/integration/helpers.py` | Fabrique de petits articles de test. |
 | `tests/integration/test_chat_api.py` | `POST /chat` de bout en bout (base réelle, faux modèles) : ordre des événements, passages, sources, texte final, erreur du LLM pendant la réponse. |
 | `tests/integration/test_pipeline.py` | Chaîne complète sur une vraie base avec faux modèles : passages trouvés, réponse diffusée, sources citées, citation inexistante retirée, réponse sans citation signalée. |
-| `tests/integration/test_index.py` | Reconstruction de l'index avec le faux modèle : un chunk vectorisé par article, remplacement complet de l'ancien index, dimension incorrecte refusée. |
+| `tests/integration/test_index.py` | Reconstruction de l'index avec le faux modèle : chaque article enregistré avec son vecteur, remplacement complet de l'ancien index, dimension incorrecte refusée. |
 
 ## Configuration du dépôt
 

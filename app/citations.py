@@ -1,4 +1,4 @@
-"""Output guardrails (ARCHITECTURE §10.3, §12): citation check and disclaimer."""
+"""Output guardrail (ARCHITECTURE §10.3, §12): citation check and disclaimer."""
 
 import re
 from dataclasses import dataclass
