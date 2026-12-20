@@ -1,7 +1,4 @@
-"""Dense (vector) retrieval with pgvector (ARCHITECTURE §10, step 4).
-
-The question is compared with every article (no vector index, ARCHITECTURE §8).
-"""
+"""Find the articles closest to a question (cosine similarity, against every article)."""
 
 from dataclasses import dataclass
 from datetime import date

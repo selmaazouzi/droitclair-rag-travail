@@ -1,9 +1,9 @@
-"""Ingestion entry point (ARCHITECTURE §9):
+"""Ingestion commands:
 
     python -m ingestion.cli fetch [--date YYYY-MM-DD]   # Légifrance API -> data/
     python -m ingestion.cli index                       # data/ -> vectors -> PostgreSQL
 
-Only `fetch` uses the network. `index` rebuilds the whole index from the snapshot.
+Only `fetch` uses the network.
 """
 
 import argparse

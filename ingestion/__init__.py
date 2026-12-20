@@ -1,1 +1,1 @@
-"""Offline ingestion pipeline: sources -> chunks -> PostgreSQL index."""
+"""Offline ingestion: Légifrance API -> data/ -> PostgreSQL."""

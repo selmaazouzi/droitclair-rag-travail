@@ -1,4 +1,4 @@
-"""Output guardrail (ARCHITECTURE §10.3, §12): citation check and disclaimer."""
+"""Check the [n] citations of an answer and remove those that point to no passage."""
 
 import re
 from dataclasses import dataclass

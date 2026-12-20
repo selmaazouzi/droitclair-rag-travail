@@ -1,10 +1,6 @@
-"""LLM client (ARCHITECTURE §3.4): any OpenAI-compatible chat API behind ``LLMClient``.
+"""Client for any OpenAI-compatible chat API (OpenRouter by default), answers streamed.
 
-OpenRouter (default), OpenAI, Mistral, Groq, Hugging Face...: ``POST {base_url}/chat/completions``,
-streamed as server-sent events. The final event carries the token usage, requested with
-the standard ``stream_options.include_usage``. OpenRouter is asked with its own
-``usage.include`` instead, which also reports the cost of the call; other providers
-report no cost (``cost_usd`` stays None).
+Token usage comes with the last streamed event; OpenRouter also reports the cost.
 """
 
 import json

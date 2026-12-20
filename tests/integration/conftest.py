@@ -1,4 +1,4 @@
-"""Integration fixtures: a real PostgreSQL + pgvector database, with the tables of app.db.models.
+"""Integration fixtures: a real PostgreSQL + pgvector database, prepared like `index` does.
 
 Set TEST_DATABASE_URL to enable these tests. The database is WIPED on each run,
 so its name must end with "_test".

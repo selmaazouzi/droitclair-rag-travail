@@ -1,10 +1,7 @@
-"""POST /chat — answer a question as Server-Sent Events (ARCHITECTURE §11).
+"""POST /chat: answer a question as a stream of Server-Sent Events.
 
 Events, in order: ``passages``, ``token`` (repeated), ``sources``, ``notice``, ``done``;
-or ``error`` at any point. Each event is ``event: <name>`` then ``data: <json>``.
-Nothing is stored: each question is answered on its own.
-
-Thin layer over ``app.pipeline``: no retrieval or prompting logic here.
+or ``error`` at any point. Nothing is stored.
 """
 
 import functools
@@ -25,7 +22,6 @@ from app.db import get_sessionmaker
 from app.embeddings import Embedder, SentenceTransformerEmbedder
 from app.llm import LLMClient, LLMError, create_llm_client
 from app.pipeline import AnswerResult, Done, RetrievalDone, Token, answer_question
-from app.prompts import Prompt, load_prompt
 from app.retrieval import Passage
 
 logger = logging.getLogger(__name__)
@@ -42,7 +38,6 @@ class ChatRequest(BaseModel):
 @dataclass(frozen=True, slots=True)
 class ChatServices:
     embedder: Embedder
-    prompt: Prompt
     llm_factory: Callable[[], LLMClient]  # one client per request
     top_k: int
     temperature: float
@@ -58,7 +53,6 @@ def _build_services() -> ChatServices:
         embedder=SentenceTransformerEmbedder(
             settings.embedding_model, device=settings.embedding_device
         ),
-        prompt=load_prompt(settings.prompt_system_version),
         llm_factory=functools.partial(create_llm_client, settings),
         top_k=settings.rerank_top_n,
         temperature=settings.llm_temperature,
@@ -116,7 +110,6 @@ def _done_payload(result: AnswerResult) -> dict[str, Any]:
             "cost_usd": usage.cost_usd,
         },
         "model": result.model,
-        "prompt_version": result.prompt_version,
         "answer": result.answer,  # final text: invalid citations removed
         "invalid_citations": list(result.citations.invalid),
         "uncited_answer": result.citations.uncited_answer,
@@ -140,7 +133,6 @@ async def _events(
                 session=session,
                 embedder=services.embedder,
                 llm=llm,
-                prompt=services.prompt,
                 top_k=services.top_k,
                 temperature=services.temperature,
             ):

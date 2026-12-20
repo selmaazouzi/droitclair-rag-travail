@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.chat import ChatServices, get_chat_services, get_chat_sessionmaker
 from app.llm import ChatMessage, LLMChunk, LLMClient, LLMError
 from app.main import create_app
-from app.prompts import load_prompt
 from ingestion.index import rebuild_index
 from tests.fakes import FakeEmbedder, FakeLLM
 from tests.integration.helpers import article
@@ -48,7 +47,6 @@ def client_for(maker: async_sessionmaker[AsyncSession], llm_factory: object) -> 
     app.dependency_overrides[get_chat_sessionmaker] = lambda: maker
     app.dependency_overrides[get_chat_services] = lambda: ChatServices(
         embedder=FakeEmbedder(),
-        prompt=load_prompt("system_v1"),
         llm_factory=llm_factory,  # type: ignore[arg-type]
         top_k=2,
         temperature=0.1,

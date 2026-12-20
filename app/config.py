@@ -43,9 +43,6 @@ class Settings(BaseSettings):
     # Retrieval parameters
     rerank_top_n: int = Field(default=6, ge=1)  # passages given to the LLM
 
-    # Prompts
-    prompt_system_version: str = "system_v1"
-
 
 @lru_cache
 def get_settings() -> Settings:

@@ -1,7 +1,4 @@
-"""Code du travail: Légifrance table of contents + articles -> ``Article`` (ARCHITECTURE §9).
-
-Field names and formats come from the inspection recorded in ARCHITECTURE §7.1.
-"""
+"""Code du travail articles: scope filter, parsing, and the local snapshot in data/."""
 
 import asyncio
 import json
@@ -28,7 +25,7 @@ _WHITESPACE = re.compile(r"\s+")
 
 @dataclass(frozen=True, slots=True)
 class Article:
-    """One article, as indexed: one article = one chunk (ARCHITECTURE §9.3)."""
+    """One article, as indexed (one article = one passage)."""
 
     source_id: str  # stable across versions (LEGIARTI cid)
     article_num: str  # e.g. "L1237-19"

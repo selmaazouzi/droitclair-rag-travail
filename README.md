@@ -59,7 +59,7 @@ L'étape « 6 articles du Code trouvés » se déplie : on voit ce que le modèl
 ## Fonctionnement
 
 <p align="center">
-  <img src="docs/images/fonctionnement.svg" width="900" alt="Schéma de fonctionnement de DroitClair : préparation des données (API Légifrance, articles bruts, articles nettoyés, PostgreSQL + pgvector, vecteurs bge-m3) puis réponse à une question (vectoriser, chercher les 6 articles les plus proches, construire le prompt, générer avec le LLM, vérifier les citations)">
+  <img src="docs/images/fonctionnement.svg" width="900" alt="Schéma de fonctionnement de DroitClair : préparation des données (API Légifrance, articles bruts, PostgreSQL + pgvector, vecteurs bge-m3) puis réponse à une question (vectoriser, chercher les 6 articles les plus proches, construire le prompt, générer avec le LLM, vérifier les citations)">
 </p>
 
 ## Choix techniques
@@ -70,8 +70,6 @@ L'étape « 6 articles du Code trouvés » se déplie : on voit ce que le modèl
 - **LLM compatible OpenAI (OpenRouter par défaut)** : un seul client pour tous les modèles, avec le coût de chaque appel.
 - **FastAPI + SSE** : la réponse s'affiche mot à mot.
 - **Chainlit** : une interface légère, sans logique métier.
-
-Détail et justification des décisions : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Démarrage rapide
 

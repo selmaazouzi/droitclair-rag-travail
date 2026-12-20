@@ -7,7 +7,6 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.pipeline import Done, PipelineEvent, RetrievalDone, Token, answer_question
-from app.prompts import load_prompt
 from ingestion.index import rebuild_index
 from tests.fakes import FakeEmbedder, FakeLLM
 from tests.integration.helpers import article
@@ -39,7 +38,6 @@ async def run(session: AsyncSession, llm: FakeLLM, top_k: int = 2) -> list[Pipel
             session=session,
             embedder=FakeEmbedder(),
             llm=llm,
-            prompt=load_prompt("system_v1"),
             top_k=top_k,
             temperature=0.1,
         )
@@ -67,7 +65,7 @@ async def test_answer_with_valid_and_invalid_citations(session: AsyncSession) ->
     assert [(s.ref, s.article_num) for s in result.sources] == [(1, "L1243-13-1")]
     assert result.sources[0].updated == date(2017, 9, 24)
     assert result.usage is not None and result.usage.prompt_tokens == 100
-    assert result.model == "fake-llm" and result.prompt_version == "system_v1"
+    assert result.model == "fake-llm"
 
     system, user = llm.received[0]
     assert system.role == "system" and system.content.startswith("Tu es un assistant")

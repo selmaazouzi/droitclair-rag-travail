@@ -1,6 +1,6 @@
-"""FastAPI application: POST /chat (app/chat.py) and GET /health.
+"""FastAPI application: POST /chat and GET /health.
 
-Run locally with: uv run uvicorn app.main:app --reload
+Run with: uv run uvicorn app.main:app --reload
 """
 
 from collections.abc import AsyncIterator

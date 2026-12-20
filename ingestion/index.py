@@ -1,8 +1,6 @@
-"""Rebuild the index from scratch: embed every article, then recreate the ``articles``
-table and fill it in one transaction (ARCHITECTURE §8, §9.4).
+"""Rebuild the index: embed every article, then recreate and fill the ``articles`` table.
 
-There are no migrations: the schema is ``app.db``, created here. The API keeps
-answering from the previous index until the transaction commits.
+All in one transaction: the API keeps answering from the previous index until it commits.
 """
 
 import asyncio

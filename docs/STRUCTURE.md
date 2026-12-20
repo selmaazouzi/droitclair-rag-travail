@@ -1,9 +1,8 @@
 # Structure du code
 
 > Description de chaque fichier de code **existant**, tenue à jour à chaque création ou suppression de fichier.
-> La structure **cible** du projet (fichiers prévus dans les phases suivantes) est décrite dans [ARCHITECTURE.md §6](ARCHITECTURE.md#6-structure-du-dépôt).
 
-Dernière mise à jour : 20 décembre 2026 (simplification : ingestion en deux commandes `fetch` et `index` ; une seule table `articles`, sans migrations ni Alembic ; plus de `conversations` / `messages` ; dossiers à un seul fichier regroupés (`app/llm.py`, `app/db.py`, `app/retrieval.py`, `app/citations.py`, `app/chat.py`) ; `/health` dans `app/main.py` ; suppression de `app/cli.py` ; tests réduits aux nécessaires).
+Dernière mise à jour : 20 décembre 2026 (simplification : ingestion en deux commandes `fetch` et `index` ; une seule table `articles`, sans migrations ni Alembic ; plus de `conversations` / `messages` ; dossiers à un seul fichier regroupés (`app/llm.py`, `app/db.py`, `app/retrieval.py`, `app/citations.py`, `app/chat.py`) ; `/health` dans `app/main.py` ; suppression de `app/cli.py` ; tests réduits aux nécessaires ; prompt système intégré à `app/pipeline.py`, dossier `app/prompts/` supprimé).
 
 ## Vue d'ensemble
 
@@ -14,7 +13,7 @@ droitclair-rag-travail/
 ├── ui/             interface Chainlit, simple client de l'API
 ├── infra/          Docker (base de données, image de l'API)
 ├── tests/          tests unitaires et d'intégration
-├── docs/           documentation (ce fichier, ARCHITECTURE.md, captures d'écran dans images/)
+├── docs/           documentation (ce fichier, schéma et captures d'écran dans images/)
 ├── data/           instantanés téléchargés (non versionné)
 └── .github/        intégration continue
 ```
@@ -26,15 +25,13 @@ droitclair-rag-travail/
 | `app/__init__.py` | Marque le dossier comme package Python. |
 | `app/main.py` | Crée l'application FastAPI (`create_app`) : route `POST /chat` et `GET /health` (200 si la base répond, 503 sinon) ; ferme le pool de connexions à l'arrêt. Point d'entrée : `uvicorn app.main:app`. |
 | `app/chat.py` | `POST /chat` : répond à une question en flux SSE (événements `passages`, `token`, `sources`, `notice`, `done`, `error`). Rien n'est enregistré : chaque question est traitée indépendamment. Simple couche au-dessus de `app/pipeline.py` ; le modèle d'embedding est chargé à la première question. |
-| `app/pipeline.py` | Orchestration d'une question : vectorise la question, cherche les passages les plus proches, construit le prompt avec les sources numérotées, diffuse la réponse du LLM, vérifie les citations. Émet des événements (passages, morceaux de texte, résultat final) que `/chat` transmet en SSE. |
+| `app/pipeline.py` | Orchestration d'une question : vectorise la question, cherche les passages les plus proches, construit les messages (prompt système `SYSTEM_PROMPT`, défini ici, puis les sources numérotées et la question), diffuse la réponse du LLM, vérifie les citations. Émet des événements (passages, morceaux de texte, résultat final) que `/chat` transmet en SSE. |
 | `app/retrieval.py` | Recherche vectorielle pgvector : compare la question à tous les articles (similarité cosinus, sans index) et garde les plus proches, seulement parmi ceux vectorisés par le même modèle. |
 | `app/citations.py` | Vérification des citations [n] (valides, inexistantes, réponse sans citation), retrait des citations inexistantes, texte d'avertissement. |
 | `app/llm.py` | Interface `LLMClient` et ses types (message, morceau de réponse, tokens et coût, erreur) ; client générique pour toute API compatible OpenAI (OpenRouter par défaut, OpenAI, Mistral, Hugging Face…) : `/chat/completions` en flux SSE, tokens de chaque appel (et coût avec OpenRouter), erreurs nommant le fournisseur ; `create_llm_client` le construit à partir de `LLM_BASE_URL`, `LLM_API_KEY` et `LLM_MODEL`. |
 | `app/embeddings.py` | Interface `Embedder` (texte -> vecteur) et son implémentation locale `SentenceTransformerEmbedder` (`bge-m3`, 1024 dimensions, GPU Apple détecté automatiquement). Partagée par l'ingestion (articles) et par l'API (questions). |
 | `app/db.py` | Table `articles` (un article par ligne : numéro, titre, URL, date d'entrée en vigueur, texte indexé, vecteur et modèle qui l'a produit) : c'est le schéma lui-même, sans migrations, recréé par `ingestion.cli index` ; moteur et sessions PostgreSQL asynchrones, créés au premier usage. |
-| `app/config.py` | Tous les réglages, lus depuis les variables d'environnement et `.env` (Pydantic Settings) : base de données, identifiants Légifrance, dossier `data/`, modèle d'embedding (nom, appareil, taille des lots), LLM, nombre de passages donnés au LLM, version du prompt. Seuls les réglages utilisés par le code y figurent. Une variable vide (`KEY=`) vaut « non définie ». |
-| `app/prompts/__init__.py` | Chargement des prompts versionnés (`load_prompt("system_v1")`). |
-| `app/prompts/system_v1.txt` | Prompt système v1 (ARCHITECTURE §10.2) : répondre uniquement à partir des sources, citer [n], ne rien inventer. |
+| `app/config.py` | Tous les réglages, lus depuis les variables d'environnement et `.env` (Pydantic Settings) : base de données, identifiants Légifrance, dossier `data/`, modèle d'embedding (nom, appareil, taille des lots), LLM, nombre de passages donnés au LLM. Seuls les réglages utilisés par le code y figurent. Une variable vide (`KEY=`) vaut « non définie ». |
 
 ## `ingestion/` — chaîne d'ingestion
 

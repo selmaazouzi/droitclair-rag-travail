@@ -16,7 +16,8 @@ dist/
 # Raw source dumps
 data/
 
-# Claude Code
+# Local design notes and Claude Code
+docs/ARCHITECTURE.md
 CLAUDE.md
 CLAUDE.local.md
 .claude/

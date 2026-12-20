@@ -1,10 +1,6 @@
-"""Answer one question (ARCHITECTURE §10), phase 3 version: dense retrieval only.
+"""Answer a question: find the closest articles, stream the LLM answer, check its citations.
 
-question -> embed -> top passages -> prompt with numbered sources -> streamed LLM
-answer -> citation check. Not yet: input guardrails, query rewriting, lexical search,
-fusion and reranking (phases 4 and 6), Langfuse tracing (phase 3, later).
-
-Yields events so that the /chat SSE endpoint can stream them.
+Yields events that /chat streams to the client.
 """
 
 import asyncio
@@ -18,8 +14,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.citations import DISCLAIMER, CitationCheck, check_citations, remove_invalid_citations
 from app.embeddings import Embedder
 from app.llm import ChatMessage, LLMClient, Usage
-from app.prompts import Prompt
 from app.retrieval import Passage, dense_search
+
+# Any change to this prompt must be measured on the eval set.
+SYSTEM_PROMPT = """\
+Tu es un assistant d'information juridique sur le contrat de travail en droit français.
+
+Règles :
+- Réponds uniquement à partir des passages fournis entre balises <sources>.
+- Cite chaque affirmation avec le numéro du passage entre crochets, par exemple [2].
+- Si les passages ne permettent pas de répondre, dis-le clairement et n'invente rien.
+- Mentionne le numéro d'article quand la réponse repose sur un article du Code.
+- Quand le sujet s'y prête (préavis, période d'essai, indemnités), précise que la
+  convention collective ou le contrat peut prévoir des dispositions plus favorables.
+- Tu donnes une information générale, pas un conseil juridique personnalisé.
+- Réponds en français, de façon claire et concise, sans jargon inutile."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +50,6 @@ class AnswerResult:
     usage: Usage | None
     latency_ms: int
     model: str
-    prompt_version: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,11 +70,11 @@ class Done:
 PipelineEvent = RetrievalDone | Token | Done
 
 
-def build_messages(prompt: Prompt, question: str, passages: Sequence[Passage]) -> list[ChatMessage]:
+def build_messages(question: str, passages: Sequence[Passage]) -> list[ChatMessage]:
     """System prompt, then the numbered passages [1]..[n] and the question."""
     sources = "\n\n".join(f"[{i}] {p.content}" for i, p in enumerate(passages, start=1))
     user = f"<sources>\n{sources}\n</sources>\n\nQuestion : {question}"
-    return [ChatMessage("system", prompt.text), ChatMessage("user", user)]
+    return [ChatMessage("system", SYSTEM_PROMPT), ChatMessage("user", user)]
 
 
 async def answer_question(
@@ -75,7 +83,6 @@ async def answer_question(
     session: AsyncSession,
     embedder: Embedder,
     llm: LLMClient,
-    prompt: Prompt,
     top_k: int,
     temperature: float,
 ) -> AsyncIterator[PipelineEvent]:
@@ -89,9 +96,7 @@ async def answer_question(
 
     parts: list[str] = []
     usage: Usage | None = None
-    async for chunk in llm.stream(
-        build_messages(prompt, question, passages), temperature=temperature
-    ):
+    async for chunk in llm.stream(build_messages(question, passages), temperature=temperature):
         if chunk.text:
             parts.append(chunk.text)
             yield Token(chunk.text)
@@ -120,6 +125,5 @@ async def answer_question(
             usage=usage,
             latency_ms=round((time.perf_counter() - started) * 1000),
             model=llm.model,
-            prompt_version=prompt.version,
         )
     )

@@ -1,7 +1,6 @@
 from datetime import date
 
-from app.pipeline import build_messages
-from app.prompts import Prompt
+from app.pipeline import SYSTEM_PROMPT, build_messages
 from app.retrieval import Passage
 
 
@@ -18,12 +17,11 @@ def passage(num: str, text: str) -> Passage:
 
 def test_build_messages_numbers_the_passages() -> None:
     messages = build_messages(
-        Prompt("v", "SYSTEM"),
         "Combien de fois renouveler un CDD ?",
         [passage("L1243-13", "Texte A."), passage("L1243-13-1", "Texte B.")],
     )
     assert [m.role for m in messages] == ["system", "user"]
-    assert messages[0].content == "SYSTEM"
+    assert messages[0].content == SYSTEM_PROMPT
     user = messages[1].content
     assert user.startswith("<sources>\n[1] [Code du travail — Article L1243-13]")
     assert "\n\n[2] [Code du travail — Article L1243-13-1]" in user

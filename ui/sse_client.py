@@ -1,7 +1,4 @@
-"""Read a Server-Sent Events stream (``event:`` / ``data:`` lines, blank line = end of event).
-
-Kept apart from the Chainlit app so it can be tested without Chainlit installed.
-"""
+"""Read a Server-Sent Events stream (``event:`` / ``data:`` lines, blank line = end of event)."""
 
 import json
 from collections.abc import AsyncIterator, Iterable, Iterator

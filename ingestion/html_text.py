@@ -1,9 +1,7 @@
-"""Convert Légifrance article HTML into a list of alinéas (ARCHITECTURE §7.1).
+"""Convert Légifrance article HTML into a list of alinéas.
 
-Observed markup in the V1 scope: alinéas are separated either by ``<p>`` blocks or
-by ``<br/><br/>`` inside a ``<p>``; inline ``<a>`` and ``<sup>``; and one table
-(L1235-3, the dismissal compensation scale), rendered here one row per line with
-cells separated by " | ".
+Alinéas are ``<p>`` blocks or are separated by ``<br/><br/>``; the only table (L1235-3)
+becomes one row per line, cells separated by " | ".
 """
 
 import re

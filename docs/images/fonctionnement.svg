@@ -23,41 +23,35 @@
   <text x="40" y="100" class="lane-title">① Préparation des données</text>
   <text x="1160" y="100" class="lane-note">hors ligne · à chaque mise à jour des textes</text>
 
-  <rect class="box" x="40" y="122" width="180" height="112" rx="10"/>
-  <text class="title" x="130" y="152">API Légifrance</text>
-  <text class="line" x="130" y="178">Code du travail officiel</text>
-  <text class="line" x="130" y="198">(DILA, portail PISTE)</text>
+  <rect class="box" x="40" y="122" width="220" height="112" rx="10"/>
+  <text class="title" x="150" y="152">API Légifrance</text>
+  <text class="line" x="150" y="178">Code du travail officiel</text>
+  <text class="line" x="150" y="198">(DILA, portail PISTE)</text>
 
-  <rect class="box" x="275" y="122" width="180" height="112" rx="10"/>
-  <text class="title" x="365" y="152">Articles bruts</text>
-  <text class="line" x="365" y="178">686 articles en vigueur</text>
-  <text class="line" x="365" y="198">réponses JSON de l'API</text>
+  <rect class="box" x="340" y="122" width="220" height="112" rx="10"/>
+  <text class="title" x="450" y="152">Articles bruts</text>
+  <text class="line" x="450" y="178">686 articles en vigueur</text>
+  <text class="line" x="450" y="198">fichiers JSON dans data/</text>
 
-  <rect class="box" x="510" y="122" width="180" height="112" rx="10"/>
-  <text class="title" x="600" y="152">Articles nettoyés</text>
-  <text class="line" x="600" y="178">alinéas en texte brut,</text>
-  <text class="line" x="600" y="198">position dans le code</text>
+  <rect class="box" x="640" y="122" width="220" height="112" rx="10" fill="#e3f2ea"/>
+  <text class="title" x="750" y="152">PostgreSQL + pgvector</text>
+  <text class="line" x="750" y="178">table articles :</text>
+  <text class="line" x="750" y="198">1 article = 1 ligne,</text>
+  <text class="line" x="750" y="218">son texte et son vecteur</text>
 
-  <rect class="box" x="745" y="122" width="180" height="112" rx="10" fill="#e3f2ea"/>
-  <text class="title" x="835" y="152">PostgreSQL + pgvector</text>
-  <text class="line" x="835" y="178">1 article = 1 passage</text>
-  <text class="line" x="835" y="198">+ empreinte SHA-256</text>
-
-  <rect class="box" x="980" y="122" width="180" height="112" rx="10"/>
-  <text class="title" x="1070" y="152">Modèle bge-m3</text>
-  <text class="line" x="1070" y="178">chaque passage devient</text>
-  <text class="line" x="1070" y="198">un vecteur de</text>
-  <text class="line" x="1070" y="218">1 024 nombres</text>
+  <rect class="box" x="940" y="122" width="220" height="112" rx="10"/>
+  <text class="title" x="1050" y="152">Modèle bge-m3</text>
+  <text class="line" x="1050" y="178">transforme chaque article</text>
+  <text class="line" x="1050" y="198">en un vecteur de</text>
+  <text class="line" x="1050" y="218">1 024 nombres</text>
 
   <!-- Lane 1 arrows, labelled with the CLI commands -->
-  <text class="cmd" x="247.5" y="168">fetch</text>
-  <line class="flow" x1="221" y1="180" x2="273" y2="180" marker-end="url(#arrow)"/>
-  <text class="cmd" x="482.5" y="168">clean</text>
-  <line class="flow" x1="456" y1="180" x2="508" y2="180" marker-end="url(#arrow)"/>
-  <text class="cmd" x="717.5" y="168">run</text>
-  <line class="flow" x1="691" y1="180" x2="743" y2="180" marker-end="url(#arrow)"/>
-  <text class="cmd" x="952.5" y="168">embed</text>
-  <line class="flow" x1="928" y1="180" x2="978" y2="180" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text class="cmd" x="300" y="168">fetch</text>
+  <line class="flow" x1="261" y1="180" x2="338" y2="180" marker-end="url(#arrow)"/>
+  <text class="cmd" x="600" y="168">index</text>
+  <line class="flow" x1="561" y1="180" x2="638" y2="180" marker-end="url(#arrow)"/>
+  <text class="line" x="900" y="168" font-size="12">vecteurs</text>
+  <line class="flow" x1="863" y1="180" x2="938" y2="180" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
 
   <!-- ============ Lane 2: answering a question ============ -->
   <rect x="20" y="300" width="1160" height="420" rx="12" fill="#f4f6f8"/>
@@ -118,8 +112,8 @@
   <line class="flow" x1="975" y1="485" x2="992" y2="485" marker-end="url(#arrow)"/>
 
   <!-- Search reads the database (lane 1) -->
-  <path class="flow" d="M544,418 V292 H835 V237" marker-end="url(#arrow)" stroke-dasharray="5 4"/>
-  <text x="845" y="262" font-size="12" fill="#146c43">lit les passages et leurs vecteurs</text>
+  <path class="flow" d="M544,418 V292 H750 V237" marker-end="url(#arrow)" stroke-dasharray="5 4"/>
+  <text x="760" y="262" font-size="12" fill="#146c43">compare la question à chaque article</text>
 
   <!-- Answer streamed back -->
   <path class="flow" d="M1072,551 V612 H233" marker-end="url(#arrow)"/>

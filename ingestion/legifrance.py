@@ -1,8 +1,7 @@
-"""Async client for the Légifrance API (PISTE), see ARCHITECTURE §7 and §7.1.
+"""Async client for the Légifrance API (PISTE).
 
-One OAuth2 token per session (valid one hour; a download takes under a minute),
-a few requests at a time, and retries with exponential backoff on 429, 5xx and
-network errors (the API enforces quotas).
+One OAuth token per session, a few requests at a time, retries with exponential
+backoff on 429, 5xx and network errors (the API enforces quotas).
 """
 
 import asyncio

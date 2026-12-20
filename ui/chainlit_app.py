@@ -1,7 +1,6 @@
-"""Chainlit interface — a client of the API's ``POST /chat``, no business logic (ARCHITECTURE §3.1).
+"""Chainlit interface: sends the question to the API (POST /chat), shows the streamed answer.
 
-    uv run uvicorn app.main:app --reload                       # API on :8000
-    cd ui && uv run chainlit run chainlit_app.py --port 8001    # interface on :8001
+    cd ui && uv run chainlit run chainlit_app.py --port 8001    # needs the API on :8000
 
 The API address can be changed with DROITCLAIR_API_URL.
 """

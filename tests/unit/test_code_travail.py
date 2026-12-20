@@ -24,7 +24,7 @@ def toc_article(num: str, etat: str = "VIGUEUR", id_: str = "LEGIARTI1") -> dict
     return {"id": id_, "cid": f"C{id_}", "num": num, "etat": etat}
 
 
-# Same shape as /consult/legi/tableMatieres (ARCHITECTURE §7.1), trimmed.
+# Same shape as /consult/legi/tableMatieres, trimmed.
 MINI_TOC: dict[str, Any] = {
     "cid": "LEGITEXT000006072050",
     "title": "Code du travail",

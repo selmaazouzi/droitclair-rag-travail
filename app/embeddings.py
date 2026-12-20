@@ -1,7 +1,6 @@
-"""Text embeddings (ARCHITECTURE §3.4, §4): one interface, interchangeable implementations.
+"""Text embeddings with a local model (bge-m3 by default).
 
-Used by the ingestion (articles) and by the API (questions): both sides must use the
-same model, otherwise their vectors are not comparable.
+Articles and questions must be embedded by the same model to be comparable.
 """
 
 import logging

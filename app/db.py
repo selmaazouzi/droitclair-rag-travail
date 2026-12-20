@@ -1,7 +1,6 @@
-"""Database: the ``articles`` table (docs/ARCHITECTURE.md §8) and the async engine.
+"""The ``articles`` table and the async database engine.
 
-There are no migrations: the table is recreated from the local snapshot by
-``python -m ingestion.cli index`` (``ingestion.index.recreate_tables``).
+No migrations: the table is recreated by ``python -m ingestion.cli index``.
 """
 
 from datetime import date
