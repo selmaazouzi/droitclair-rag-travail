@@ -60,18 +60,10 @@ def _format_footer(done: dict[str, Any], notice: str) -> str:
     return "\n\n" + "\n\n".join(line for line in lines if line)
 
 
-@cl.on_chat_start
-async def on_chat_start() -> None:
-    cl.user_session.set("conversation_id", None)
-
-
 @cl.on_message
 async def on_message(message: cl.Message) -> None:
     answer = cl.Message(content="")
-    payload = {
-        "conversation_id": cl.user_session.get("conversation_id"),
-        "message": message.content,
-    }
+    payload = {"message": message.content}
     sources: list[dict[str, Any]] = []
     notice = ""
     done: dict[str, Any] | None = None
@@ -89,8 +81,6 @@ async def on_message(message: cl.Message) -> None:
                 return
             async for event in aparse_sse(response.aiter_lines()):
                 match event.event:
-                    case "meta":
-                        cl.user_session.set("conversation_id", event.data["conversation_id"])
                     case "passages":
                         name = f"{len(event.data)} articles du Code trouvés"
                         async with cl.Step(name=name, type="retrieval") as step:

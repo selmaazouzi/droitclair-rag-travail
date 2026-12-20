@@ -5,7 +5,6 @@ description = "Assistant RAG sur le contrat de travail en droit français, à pa
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "alembic>=1.20.1",
     "fastapi>=0.162.0",
     "httpx>=0.28.1",
     "pgvector>=0.5.1",
@@ -64,9 +63,6 @@ ignore = [
     "RUF001", "RUF002", "RUF003",
 ]
 
-[tool.ruff.lint.per-file-ignores]
-"infra/alembic/versions/*.py" = ["E501", "F401"]
-
 # --- Mypy -------------------------------------------------------------------
 
 [tool.mypy]
@@ -94,10 +90,3 @@ addopts = ["--strict-markers", "-ra"]
 markers = [
     "integration: requires a PostgreSQL + pgvector database (TEST_DATABASE_URL)",
 ]
-
-# --- Alembic ----------------------------------------------------------------
-
-[tool.alembic]
-script_location = "%(here)s/infra/alembic"
-prepend_sys_path = ["."]
-file_template = "%%(year)d%%(month).2d%%(day).2d_%%(rev)s_%%(slug)s"

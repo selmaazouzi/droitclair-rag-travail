@@ -1,27 +1,35 @@
-"""Rebuild the index from scratch: embed every article, then replace the whole index
-in one transaction (ARCHITECTURE §9.4).
+"""Rebuild the index from scratch: embed every article, then recreate the tables and fill
+them in one transaction (ARCHITECTURE §8, §9.4).
 
-The API keeps answering from the previous index until the transaction commits.
+There are no migrations: the schema is ``app.db.models``, created here. The API keeps
+answering from the previous index until the transaction commits.
 """
 
 import asyncio
 import logging
 from collections.abc import Sequence
 
-from sqlalchemy import delete
+from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import EMBEDDING_DIM, Chunk, Document
+from app.db.models import EMBEDDING_DIM, Base, Chunk, Document
 from app.embeddings import Embedder
 from ingestion.code_travail import Article
 
 logger = logging.getLogger(__name__)
 
 
+def recreate_tables(connection: Connection) -> None:
+    """Drop and recreate every table of ``app.db.models`` (and the pgvector extension)."""
+    connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    Base.metadata.drop_all(connection)
+    Base.metadata.create_all(connection)
+
+
 async def rebuild_index(
     session: AsyncSession, articles: Sequence[Article], embedder: Embedder
 ) -> None:
-    """Replace every document and chunk with ``articles``. Does not commit."""
+    """Replace the whole index with ``articles``. Does not commit."""
     if embedder.dimension != EMBEDDING_DIM:
         raise ValueError(
             f"{embedder.model_name} produces {embedder.dimension}-dimensional vectors, "
@@ -31,7 +39,8 @@ async def rebuild_index(
     logger.info("Embedding %d articles with %s", len(texts), embedder.model_name)
     vectors = await asyncio.to_thread(embedder.embed_documents, texts)
 
-    await session.execute(delete(Document))  # chunks follow (ON DELETE CASCADE)
+    connection = await session.connection()
+    await connection.run_sync(recreate_tables)
     session.add_all(
         Document(
             source_type="article",
@@ -44,12 +53,12 @@ async def rebuild_index(
             chunks=[
                 Chunk(
                     chunk_index=0,
-                    content=text,
+                    content=content,
                     embedding=vector,
                     embedding_model=embedder.model_name,
                 )
             ],
         )
-        for article, text, vector in zip(articles, texts, vectors, strict=True)
+        for article, content, vector in zip(articles, texts, vectors, strict=True)
     )
     await session.flush()

@@ -4,7 +4,6 @@ from collections.abc import AsyncIterator
 from datetime import date
 
 import pytest
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.pipeline import Done, PipelineEvent, RetrievalDone, Token, answer_question
@@ -25,8 +24,6 @@ QUESTION = "Combien de fois un contrat à durée déterminée est-il renouvelabl
 
 @pytest.fixture
 async def session(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
-    async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE documents CASCADE"))
     maker = async_sessionmaker(engine, expire_on_commit=False)
     async with maker() as s, s.begin():
         await rebuild_index(s, DOCS, FakeEmbedder())

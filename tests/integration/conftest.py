@@ -1,18 +1,18 @@
-"""Integration fixtures: a real PostgreSQL + pgvector database, migrated with Alembic.
+"""Integration fixtures: a real PostgreSQL + pgvector database, with the tables of app.db.models.
 
 Set TEST_DATABASE_URL to enable these tests. The database is WIPED on each run,
 so its name must end with "_test".
 """
 
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, make_url, pool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from tests.integration.helpers import run_alembic
+from ingestion.index import recreate_tables
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -32,24 +32,20 @@ def database_url() -> str:
     return url
 
 
-def reset_schema(database_url: str) -> None:
+@pytest.fixture(scope="session")
+def prepared_database(database_url: str) -> str:
+    """Start from an empty schema, then create the tables as `ingestion.cli index` does."""
     engine = create_engine(database_url, poolclass=pool.NullPool)
     with engine.begin() as conn:
         conn.execute(text("DROP SCHEMA public CASCADE"))
         conn.execute(text("CREATE SCHEMA public"))
+        recreate_tables(conn)
     engine.dispose()
+    return database_url
 
 
 @pytest.fixture(scope="session")
-def migrated_database(database_url: str) -> Iterator[str]:
-    reset_schema(database_url)
-    result = run_alembic(database_url, "upgrade", "head")
-    assert result.returncode == 0, result.stderr
-    yield database_url
-
-
-@pytest.fixture(scope="session")
-async def engine(migrated_database: str) -> AsyncIterator[AsyncEngine]:
-    engine = create_async_engine(migrated_database, poolclass=pool.NullPool)
+async def engine(prepared_database: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_async_engine(prepared_database, poolclass=pool.NullPool)
     yield engine
     await engine.dispose()

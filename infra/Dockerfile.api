@@ -16,7 +16,6 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY README.md ./
 COPY app ./app
 COPY ingestion ./ingestion
-COPY infra/alembic ./infra/alembic
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
@@ -27,6 +26,5 @@ USER app
 
 EXPOSE 8000
 
-# Migrations are applied on start-up; acceptable for a single-instance deployment.
-# `exec` makes uvicorn PID 1 so it receives SIGTERM and shuts down gracefully.
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# The tables are created by `python -m ingestion.cli index`, run before the first start.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

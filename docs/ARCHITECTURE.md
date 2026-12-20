@@ -56,8 +56,8 @@ Compléter avec les **fiches pratiques** officielles sur ces thèmes, qui couvre
 |---|---|---|
 | Langage | Python 3.12 | Gestion des dépendances avec `uv` |
 | API | FastAPI + Pydantic v2 | Streaming en SSE |
-| Base de données | PostgreSQL 16 + pgvector | Recherche plein texte native en configuration `french` + extension `unaccent` |
-| Accès BDD | SQLAlchemy 2 (async) + psycopg 3, migrations Alembic | |
+| Base de données | PostgreSQL 16 + pgvector | Recherche vectorielle ; recherche plein texte native (`french` + `unaccent`) prévue en phase 4 |
+| Accès BDD | SQLAlchemy 2 (async) + psycopg 3 | Pas de migrations : les tables sont recréées par `ingestion.cli index` (§8) |
 | Embeddings | `BAAI/bge-m3` via sentence-transformers | Multilingue, dimension 1024, exécutable sur CPU |
 | Reranker | `BAAI/bge-reranker-v2-m3` | Cross-encoder multilingue |
 | LLM | Toute API **compatible OpenAI** (`/chat/completions`), choisie par `LLM_BASE_URL`, `LLM_API_KEY` et `LLM_MODEL` ; par défaut **OpenRouter** (une clé, de nombreux modèles hébergés ; défaut : `mistralai/mistral-small-3.2-24b-instruct`) | Derrière l'interface `LLMClient`, un seul client générique (`openai_compat.py`) : OpenAI, Mistral, Groq, Hugging Face, vLLM… se branchent sans code. Le décompte des tokens est demandé avec l'option standard `stream_options.include_usage`, et à OpenRouter avec son option `usage.include`, qui renvoie aussi le coût ; les autres fournisseurs ne renvoient pas de coût. OpenRouter remplace l'API Mistral directe : il donne accès aux modèles Mistral et à beaucoup d'autres pour les comparer en évaluation, et renvoie le coût de chaque appel. Le client Ollama (modèle local `gemma4:12b`) a été retiré le 19 décembre 2026 : un seul fournisseur à maintenir, et ~13 s par réponse en local contre 2 à 4 s via OpenRouter |
@@ -76,7 +76,7 @@ Les versions exactes sont figées dans `pyproject.toml` / `uv.lock`.
                          INGESTION (hors ligne, planifiée)
  ┌──────────┐   ┌───────────────┐   ┌────────────┐   ┌──────────────────────┐
  │ Sources  │──▶│ Parsing +     │──▶│ Chunking   │──▶│ Indexation           │
- │ JSON/XML │   │ filtre        │   │ par article│   │ embeddings + tsvector│
+ │ JSON/XML │   │ filtre        │   │ par article│   │ embeddings          │
  └──────────┘   │ + normalisation│  └────────────┘   └──────────┬───────────┘
                 └───────────────┘                               │
                                                                 ▼
@@ -157,8 +157,7 @@ droitclair-rag-travail/
 ├── infra/
 │   ├── docker-compose.yml
 │   ├── Dockerfile.api
-│   ├── Dockerfile.ui
-│   └── alembic/
+│   └── Dockerfile.ui
 ├── tests/
 │   ├── unit/
 │   └── integration/
@@ -207,18 +206,12 @@ Le dépôt `SocialGouv/legi-data` (copie JSON quotidienne du Code) a été écar
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
-CREATE EXTENSION IF NOT EXISTS unaccent;
-
--- Configuration plein texte française insensible aux accents
-CREATE TEXT SEARCH CONFIGURATION french_unaccent (COPY = french);
-ALTER TEXT SEARCH CONFIGURATION french_unaccent
-  ALTER MAPPING FOR hword, hword_part, word WITH unaccent, french_stem;
 
 CREATE TABLE documents (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     source_type     TEXT NOT NULL,            -- 'article' | 'fiche_sp' | 'fiche_travail'
     source_id       TEXT NOT NULL UNIQUE,     -- ex. LEGIARTI..., identifiant de fiche
-    article_num     TEXT,                     -- normalisé, ex. 'L1237-19' (NULL pour les fiches)
+    article_num     TEXT,                     -- ex. 'L1237-19' (NULL pour les fiches)
     title           TEXT NOT NULL,
     hierarchy_path  TEXT NOT NULL,            -- ex. 'Partie législative > ... > Article L1237-19'
     url             TEXT NOT NULL,
@@ -235,31 +228,13 @@ CREATE TABLE chunks (
     content         TEXT NOT NULL,            -- texte avec en-tête hiérarchique
     embedding       vector(1024) NOT NULL,
     embedding_model TEXT NOT NULL,            -- modèle qui a produit le vecteur
-    tsv             tsvector GENERATED ALWAYS AS (to_tsvector('french_unaccent', content)) STORED,
     UNIQUE (document_id, chunk_index)
-);
-CREATE INDEX ON chunks USING hnsw (embedding vector_cosine_ops);
-CREATE INDEX ON chunks USING gin (tsv);
-
-CREATE TABLE conversations (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE TABLE messages (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-    role            TEXT NOT NULL,            -- 'user' | 'assistant'
-    content         TEXT NOT NULL,
-    trace_id        TEXT,                     -- identifiant de trace Langfuse
-    sources         JSONB,                    -- citations renvoyées
-    feedback        SMALLINT,                 -- 1, -1 ou NULL
-    feedback_comment TEXT,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ```
 
-Le schéma est créé via des migrations Alembic, pas à la main.
+**Pas de migrations** (décision du 20 décembre 2026) : le schéma est celui des modèles SQLAlchemy (`app/db/models.py`). `ingestion.cli index` supprime et recrée les deux tables, puis les remplit, dans une seule transaction (§9.4) : tout leur contenu se recalcule à partir de l'instantané local. Les tables `conversations` et `messages`, qui enregistraient chaque question et chaque réponse sans être relues, ont été supprimées avec Alembic : les retours des utilisateurs et l'historique des échanges passeront par Langfuse (§13), l'historique d'une conversation par l'interface (§10). La colonne `tsv`, son index GIN et la configuration `french_unaccent`, inutilisés tant que la recherche lexicale n'existe pas, ont été retirés : ils reviendront avec elle (phase 4).
+
+**Pas d'index vectoriel** (décision du 20 décembre 2026) : la recherche compare la question à **tous** les chunks. Avec moins d'un millier de chunks, ce parcours prend quelques millisecondes et ne rate jamais le chunk le plus proche, alors qu'un index HNSW est approximatif. L'index HNSW initial n'était d'ailleurs pas utilisé par PostgreSQL, à cause du filtre sur `embedding_model`. À ajouter si le corpus dépasse quelques dizaines de milliers de chunks.
 
 ## 9. Pipeline d'ingestion
 
@@ -328,7 +303,7 @@ NOTA : <note de l'article, s'il y en a une>
 ### 9.4 Reconstruction de l'index
 
 1. Vectoriser le texte de chaque article avec le modèle configuré (`EMBEDDING_MODEL`, par défaut `bge-m3`) ; les vecteurs sont normalisés (similarité cosinus). Le modèle d'une autre dimension que la colonne (1024) est refusé.
-2. Dans **une seule transaction** : supprimer tous les documents (leurs chunks suivent, `ON DELETE CASCADE`), puis insérer chaque article et son chunk avec son vecteur et `embedding_model`. L'API continue de répondre avec l'ancien index jusqu'à la validation ; une erreur laisse l'ancien index intact.
+2. Dans **une seule transaction** : supprimer et recréer les tables `documents` et `chunks` à partir des modèles SQLAlchemy (§8), puis insérer chaque article et son chunk avec son vecteur et `embedding_model`. L'API continue de répondre avec l'ancien index jusqu'à la validation ; une erreur laisse l'ancien index intact.
 3. La recherche ne compare que les chunks vectorisés par le modèle configuré : changer `EMBEDDING_MODEL` impose de relancer `index`, sans jamais mélanger deux modèles.
 4. Le groupe de dépendances `ml` (sentence-transformers, torch) n'est pas installé en CI, où le modèle est simulé.
 5. Une source incomplète ne peut pas vider l'index : `index` refuse un instantané dont un article du sommaire manque sur le disque, et `fetch` échoue sans écrire de sommaire si l'API est en panne.
@@ -340,8 +315,8 @@ Orchestré par `app/pipeline.py`. Chaque étape est une fonction tracée comme u
 | # | Étape | Détail | Paramètres par défaut |
 |---|---|---|---|
 | 1 | Garde-fous d'entrée | Masquage des données personnelles, détection de prompt injection, classification de périmètre | — |
-| 2 | Reformulation | Réécriture en question autonome à partir des 4 derniers échanges ; extraction des références d'articles | Petit modèle, température 0 |
-| 3 | Recherche lexicale | `ts_rank` sur `tsv` avec `websearch_to_tsquery('french_unaccent', ...)` ; si des références d'articles sont détectées, les documents correspondants sont ajoutés en tête | top 30 |
+| 2 | Reformulation | Réécriture en question autonome à partir des 4 derniers échanges (envoyés par l'interface) ; extraction des références d'articles | Petit modèle, température 0 |
+| 3 | Recherche lexicale | `ts_rank` sur `tsv` avec `websearch_to_tsquery('french_unaccent', ...)` (colonne, index GIN et configuration à créer avec cette étape) ; si des références d'articles sont détectées, les documents correspondants sont ajoutés en tête | top 30 |
 | 4 | Recherche vectorielle | Similarité cosinus pgvector | top 30 |
 | 5 | Fusion | Reciprocal Rank Fusion : `score = Σ 1 / (k + rang)` | k = 60, garder 30 |
 | 6 | Reranking | Cross-encoder sur les paires (question, chunk) | garder 6 |
@@ -394,14 +369,13 @@ Règles :
 Requête :
 
 ```json
-{ "conversation_id": "uuid ou null", "message": "Quelle est la durée maximale d'une période d'essai pour un cadre ?" }
+{ "message": "Quelle est la durée maximale d'une période d'essai pour un cadre ?" }
 ```
 
 Événements SSE émis, dans l'ordre :
 
 | Événement | Contenu |
 |---|---|
-| `meta` | `{ "conversation_id": "...", "message_id": "...", "trace_id": "..." }` |
 | `passages` | `[{ "ref": 1, "title": "...", "article_num": "...", "url": "...", "score": 0.61, "excerpt": "..." }]` : passages donnés au modèle, pour le diagnostic et le test manuel |
 | `token` | `{ "text": "..." }` (répété) |
 | `sources` | `[{ "ref": 1, "title": "...", "article_num": "L1221-19", "url": "...", "updated": "..." }]` |
@@ -409,15 +383,15 @@ Requête :
 | `done` | `{ "latency_ms": ..., "usage": { "prompt_tokens", "completion_tokens", "cost_usd" }, "model": "...", "prompt_version": "...", "answer": "...", "invalid_citations": [...], "uncited_answer": false }` — `answer` est le texte final, citations inexistantes retirées : l'interface remplace le texte diffusé par celui-ci |
 | `error` | `{ "code": "llm_unavailable" \| "llm_error" \| "internal_error", "message": "..." }` |
 
-La question et la réponse sont enregistrées dans `conversations` / `messages` (avec les sources citées) ; une réponse en échec n'est pas enregistrée. Un `conversation_id` inconnu renvoie 404, une question vide ou de plus de 2 000 caractères 422. Le modèle d'embedding est chargé à la première question puis réutilisé.
+Rien n'est enregistré en base : chaque question est traitée indépendamment. Une question vide ou de plus de 2 000 caractères renvoie 422. Le modèle d'embedding est chargé à la première question puis réutilisé.
 
 ### `POST /feedback`
 
 ```json
-{ "message_id": "uuid", "score": 1, "comment": "optionnel" }
+{ "trace_id": "...", "score": 1, "comment": "optionnel" }
 ```
 
-Enregistre le feedback en base et l'envoie comme *score* sur la trace Langfuse correspondante.
+Envoie le feedback comme *score* sur la trace Langfuse correspondante (rien n'est stocké en base) ; `trace_id` sera ajouté à l'événement `done`.
 
 ### `GET /health`
 
@@ -525,7 +499,7 @@ Cette liste est la configuration **cible**. Un réglage n'entre dans `app/config
 ## 16. Tests
 
 - **Unitaires** : filtrage du périmètre, lecture des articles et texte indexé (en-tête, alinéas, note), normalisation et extraction des références (phase 4), fusion RRF, vérification des citations, masquage des données personnelles.
-- **Seulement les tests nécessaires** (décision du 20 décembre 2026) : un test protège une logique du projet qui peut casser (lecture des données, vérification des citations, flux du LLM, chaîne complète, concordance ORM / migrations). Pas de test du comportement des bibliothèques (validation Pydantic ou FastAPI), des valeurs par défaut, ni des cas déjà couverts par un autre test.
+- **Seulement les tests nécessaires** (décision du 20 décembre 2026) : un test protège une logique du projet qui peut casser (lecture des données, vérification des citations, flux du LLM, chaîne complète). Pas de test du comportement des bibliothèques (validation Pydantic ou FastAPI), des valeurs par défaut, ni des cas déjà couverts par un autre test.
 - **Intégration** : ingestion sur un petit échantillon fixe de documents (fixtures) dans une base Postgres de test, puis requête de bout en bout avec un LLM simulé.
 - Les tests ne doivent jamais appeler d'API payante ; les clients LLM sont simulés.
 
@@ -535,7 +509,7 @@ Ne passer à la phase suivante que lorsque le critère de fin est atteint.
 
 | Phase | Contenu | Critère de fin |
 |---|---|---|
-| 0. Mise en place | Dépôt, `uv`, ruff, mypy, pytest, docker-compose (Postgres + pgvector), Alembic, CI lint + tests | `docker compose up` démarre la base ; la CI passe |
+| 0. Mise en place | Dépôt, `uv`, ruff, mypy, pytest, docker-compose (Postgres + pgvector), Alembic (retiré le 20 décembre 2026, §8), CI lint + tests | `docker compose up` démarre la base ; la CI passe |
 | 1. Données | Inspection des sources, parsers, filtrage, texte indexé, indexation | Rapport du nombre d'articles par titre ; une requête SQL retrouve L1237-19 ; relancer l'ingestion donne le même index (atteint ; ingestion simplifiée le 20 décembre 2026, §9) |
 | 2. Jeu de test | Format JSONL, script de validation du fichier | ~100 questions validées et versionnées |
 | 3. Version minimale (commencée avant la fin de la phase 2, à la demande du porteur, pour des tests manuels ; critère de fin inchangé) | Recherche vectorielle seule, prompt v1, `/chat` en SSE, Chainlit, Langfuse de base, déploiement | Réponse correcte avec citation sur une URL publique ; premier rapport d'évaluation (référence) |

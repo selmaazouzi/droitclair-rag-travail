@@ -84,9 +84,8 @@ cp .env.example .env            # renseigner LEGIFRANCE_CLIENT_ID / _SECRET et L
 
 # 2. Base de données
 docker compose -f infra/docker-compose.yml up -d
-uv run alembic upgrade head
 
-# 3. Données : téléchargement depuis Légifrance, puis indexation (~1 min)
+# 3. Données : téléchargement depuis Légifrance, puis indexation (~1 min, crée les tables)
 uv run python -m ingestion.cli fetch
 uv run python -m ingestion.cli index      # télécharge bge-m3 (~2 Go) la première fois
 ```
@@ -118,7 +117,7 @@ La CI GitHub Actions exécute le lint, le typage et l'ensemble des tests sur une
 app/         API FastAPI : configuration, recherche, clients LLM, prompts, garde-fous, /chat
 ingestion/   ingestion : API Légifrance → data/ → vecteurs → PostgreSQL
 ui/          interface Chainlit (thème, logo, traduction française)
-infra/       Docker Compose, Dockerfile, migrations Alembic
+infra/       Docker Compose, Dockerfile de l'API
 tests/       tests unitaires et d'intégration
 docs/        architecture, structure du code, captures d'écran
 ```

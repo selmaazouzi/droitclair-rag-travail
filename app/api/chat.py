@@ -1,9 +1,8 @@
 """POST /chat — answer a question as Server-Sent Events (ARCHITECTURE §11).
 
-Events, in order: ``meta``, ``passages``, ``token`` (repeated), ``sources``, ``notice``,
-``done``; or ``error`` at any point. Each event is ``event: <name>`` then
-``data: <json>``. The question and the answer are stored in ``conversations`` /
-``messages``, so that feedback (phase 7) can be attached to an answer.
+Events, in order: ``passages``, ``token`` (repeated), ``sources``, ``notice``, ``done``;
+or ``error`` at any point. Each event is ``event: <name>`` then ``data: <json>``.
+Nothing is stored: each question is answered on its own.
 
 Thin layer over ``app.pipeline``: no retrieval or prompting logic here.
 """
@@ -12,18 +11,16 @@ import functools
 import json
 import logging
 import threading
-import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
-from app.db.models import Conversation, Message
 from app.db.session import get_sessionmaker
 from app.embeddings import Embedder, SentenceTransformerEmbedder
 from app.llm import LLMClient, LLMError, create_llm_client
@@ -39,7 +36,6 @@ MAX_QUESTION_CHARS = 2000
 
 
 class ChatRequest(BaseModel):
-    conversation_id: uuid.UUID | None = None
     message: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
 
 
@@ -128,16 +124,8 @@ def _done_payload(result: AnswerResult) -> dict[str, Any]:
 
 
 async def _events(
-    question: str,
-    conversation_id: uuid.UUID,
-    message_id: uuid.UUID,
-    services: ChatServices,
-    sessionmaker: async_sessionmaker[AsyncSession],
+    question: str, services: ChatServices, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> AsyncIterator[str]:
-    yield _sse(
-        "meta",
-        {"conversation_id": str(conversation_id), "message_id": str(message_id), "trace_id": None},
-    )
     try:
         llm = services.llm_factory()
     except LLMError as exc:
@@ -166,19 +154,8 @@ async def _events(
         if result is None:  # pragma: no cover - the pipeline always ends with Done
             raise RuntimeError("pipeline ended without a result")
 
-        sources = _sources_payload(result)
-        yield _sse("sources", sources)
+        yield _sse("sources", _sources_payload(result))
         yield _sse("notice", {"text": result.notice})
-        async with sessionmaker() as session, session.begin():
-            session.add(
-                Message(
-                    id=message_id,
-                    conversation_id=conversation_id,
-                    role="assistant",
-                    content=result.answer,
-                    sources=sources,
-                )
-            )
         yield _sse("done", _done_payload(result))
     except LLMError as exc:
         yield _sse("error", {"code": "llm_error", "message": str(exc)})
@@ -192,27 +169,15 @@ async def _events(
 @router.post(
     "/chat",
     response_class=StreamingResponse,
-    responses={200: {"content": {"text/event-stream": {}}}, 404: {"description": "Unknown id"}},
+    responses={200: {"content": {"text/event-stream": {}}}},
 )
 async def chat(
     body: ChatRequest,
     services: Annotated[ChatServices, Depends(get_chat_services)],
     sessionmaker: Annotated[async_sessionmaker[AsyncSession], Depends(get_chat_sessionmaker)],
 ) -> StreamingResponse:
-    async with sessionmaker() as session, session.begin():
-        if body.conversation_id is None:
-            conversation = Conversation()
-            session.add(conversation)
-            await session.flush()
-            conversation_id = conversation.id
-        elif await session.get(Conversation, body.conversation_id) is None:
-            raise HTTPException(status_code=404, detail="Conversation inconnue.")
-        else:
-            conversation_id = body.conversation_id
-        session.add(Message(conversation_id=conversation_id, role="user", content=body.message))
-
     return StreamingResponse(
-        _events(body.message, conversation_id, uuid.uuid4(), services, sessionmaker),
+        _events(body.message, services, sessionmaker),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

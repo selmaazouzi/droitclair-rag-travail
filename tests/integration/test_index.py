@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator, Sequence
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.db.models import Chunk, Document
@@ -21,8 +21,6 @@ DOCS = [
 
 @pytest.fixture
 async def session(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
-    async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE documents CASCADE"))
     async with async_sessionmaker(engine, expire_on_commit=False)() as session:
         yield session
 
