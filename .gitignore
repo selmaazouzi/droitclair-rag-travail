@@ -16,8 +16,9 @@ dist/
 # Raw source dumps
 data/
 
-# Local design notes and Claude Code
+# Local-only files (design notes, cleanup script, Claude Code)
 docs/ARCHITECTURE.md
+clean.sh
 CLAUDE.md
 CLAUDE.local.md
 .claude/

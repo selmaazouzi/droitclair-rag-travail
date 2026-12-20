@@ -2,7 +2,7 @@
 
 > Description de chaque fichier de code **existant**, tenue à jour à chaque création ou suppression de fichier.
 
-Dernière mise à jour : 20 décembre 2026 (simplification : ingestion en deux commandes `fetch` et `index` ; une seule table `articles`, sans migrations ni Alembic ; plus de `conversations` / `messages` ; dossiers à un seul fichier regroupés (`app/llm.py`, `app/db.py`, `app/retrieval.py`, `app/citations.py`, `app/chat.py`) ; `/health` dans `app/main.py` ; suppression de `app/cli.py` ; tests réduits aux nécessaires ; prompt système intégré à `app/pipeline.py`, dossier `app/prompts/` supprimé).
+Dernière mise à jour : 20 décembre 2026 (simplification : ingestion en deux commandes `fetch` et `index` ; une seule table `articles`, sans migrations ni Alembic ; plus de `conversations` / `messages` ; dossiers à un seul fichier regroupés (`app/llm.py`, `app/db.py`, `app/retrieval.py`, `app/citations.py`, `app/chat.py`) ; `/health` dans `app/main.py` ; suppression de `app/cli.py` ; tests réduits aux nécessaires ; prompt système intégré à `app/pipeline.py`, dossier `app/prompts/` supprimé ; réponse Légifrance de test intégrée à `test_code_travail.py`, dossier `tests/fixtures/` supprimé).
 
 ## Vue d'ensemble
 
@@ -75,7 +75,6 @@ Deux commandes : `fetch` (API Légifrance -> `data/`, seule étape réseau) puis
 |---|---|
 | `tests/__init__.py`, `tests/unit/__init__.py`, `tests/integration/__init__.py` | Marqueurs de packages. |
 | `tests/fakes.py` | Doublures de test partagées : `FakeEmbedder` (faux modèle d'embedding, sac de mots) et `FakeLLM` (réponse prédéfinie diffusée mot à mot), pour tester sans modèle ni API. |
-| `tests/fixtures/legifrance/article_L1237-19.json` | Vraie réponse `getArticle` (champs réduits), utilisée sans appeler l'API. |
 | `tests/unit/test_html_text.py` | Conversion HTML -> alinéas : paragraphes, `<br/>`, espace manquant après un lien, tableau de L1235-3. |
 | `tests/unit/test_code_travail.py` | Filtre du périmètre, parcours du sommaire, lecture d'un article réel, texte indexé, téléchargement puis lecture de l'instantané avec une fausse API, instantané incomplet refusé. |
 | `tests/unit/test_citations.py` | Détection des citations ([2], [1, 3], hors limites, texte entre crochets ignoré) et retrait des citations inexistantes. |
