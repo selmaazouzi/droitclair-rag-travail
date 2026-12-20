@@ -9,24 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.pipeline import Done, PipelineEvent, RetrievalDone, Token, answer_question
 from app.prompts import load_prompt
-from ingestion.documents import SourceDocument
-from ingestion.embed import embed_pending
-from ingestion.index import sync_documents
+from ingestion.index import rebuild_index
 from tests.fakes import FakeEmbedder, FakeLLM
-
-
-def article(num: str, body: str) -> SourceDocument:
-    return SourceDocument(
-        source_type="article",
-        source_id=f"CID-{num}",
-        title=f"Article {num}",
-        hierarchy=("Partie législative",),
-        url=f"https://www.legifrance.gouv.fr/codes/article_lc/ID-{num}",
-        paragraphs=(body,),
-        article_num=num,
-        valid_from=date(2017, 9, 24),
-    )
-
+from tests.integration.helpers import article
 
 DOCS = [
     article("L1243-13-1", "Le contrat de travail à durée déterminée est renouvelable deux fois."),
@@ -41,11 +26,10 @@ QUESTION = "Combien de fois un contrat à durée déterminée est-il renouvelabl
 @pytest.fixture
 async def session(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE documents, ingestion_runs CASCADE"))
+        await conn.execute(text("TRUNCATE documents CASCADE"))
     maker = async_sessionmaker(engine, expire_on_commit=False)
     async with maker() as s, s.begin():
-        await sync_documents(s, DOCS, source_types=["article"])
-    await embed_pending(maker, FakeEmbedder())
+        await rebuild_index(s, DOCS, FakeEmbedder())
     async with maker() as s:
         yield s
 

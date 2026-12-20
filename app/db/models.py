@@ -53,7 +53,6 @@ class Document(Base):
     url: Mapped[str] = mapped_column(Text)
     valid_from: Mapped[date | None] = mapped_column(Date)
     source_updated: Mapped[date | None] = mapped_column(Date)
-    content_hash: Mapped[str] = mapped_column(Text)
     ingested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -80,8 +79,8 @@ class Chunk(Base):
     document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
     chunk_index: Mapped[int] = mapped_column(Integer)
     content: Mapped[str] = mapped_column(Text)
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))  # NULL: to embed
-    embedding_model: Mapped[str | None] = mapped_column(Text)  # model that produced it
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIM))
+    embedding_model: Mapped[str] = mapped_column(Text)  # model that produced the vector
     tsv: Mapped[str] = mapped_column(
         TSVECTOR,
         Computed(f"to_tsvector('{TEXT_SEARCH_CONFIG}', content)", persisted=True),
@@ -120,16 +119,3 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
-
-
-class IngestionRun(Base):
-    __tablename__ = "ingestion_runs"
-
-    id: Mapped[uuid.UUID] = _uuid_pk()
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    docs_added: Mapped[int | None] = mapped_column(Integer)
-    docs_updated: Mapped[int | None] = mapped_column(Integer)
-    docs_removed: Mapped[int | None] = mapped_column(Integer)
-    docs_unchanged: Mapped[int | None] = mapped_column(Integer)
-    index_version: Mapped[str | None] = mapped_column(Text)

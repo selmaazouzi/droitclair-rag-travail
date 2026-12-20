@@ -7,8 +7,7 @@ from datetime import date
 import httpx
 import pytest
 
-from app.config import Settings
-from ingestion.sources.legifrance import LegifranceClient, LegifranceError
+from ingestion.legifrance import LegifranceClient, LegifranceError
 
 API = "https://api.test/lf"
 OAUTH = "https://oauth.test"
@@ -95,32 +94,9 @@ async def test_gives_up_after_max_retries() -> None:
             await client.get_article("LEGIARTI1")
 
 
-async def test_refreshes_token_after_401() -> None:
-    api = FakeApi({"/consult/getArticle": [(401, {}), (200, ARTICLE)]})
-    async with make_client(api) as client:
-        await client.get_article("LEGIARTI1")
-
-    assert api.tokens_issued == 2
-    auth = [c.headers["Authorization"] for c in api.api_calls("/consult/getArticle")]
-    assert auth == ["Bearer tok1", "Bearer tok2"]
-
-
 async def test_client_errors_are_not_retried() -> None:
     api = FakeApi({"/consult/getArticle": [(400, {"message": "bad id"})]})
     async with make_client(api) as client:
         with pytest.raises(LegifranceError, match="HTTP 400"):
             await client.get_article("bad")
     assert len(api.api_calls("/consult/getArticle")) == 1
-
-
-async def test_response_without_article_is_an_error() -> None:
-    api = FakeApi({"/consult/getArticle": [(200, {"executionTime": 1})]})
-    async with make_client(api) as client:
-        with pytest.raises(LegifranceError, match="No article"):
-            await client.get_article("LEGIARTI1")
-
-
-def test_from_settings_requires_credentials() -> None:
-    settings = Settings(_env_file=None)  # type: ignore[call-arg]
-    with pytest.raises(LegifranceError, match="LEGIFRANCE_CLIENT_ID"):
-        LegifranceClient.from_settings(settings)

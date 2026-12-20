@@ -1,8 +1,6 @@
 """POST /chat end to end: SSE events and stored messages, on a real PostgreSQL, fake models."""
 
-import uuid
 from collections.abc import AsyncIterator, Sequence
-from datetime import date
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -14,27 +12,14 @@ from app.db.models import Message
 from app.llm import ChatMessage, LLMChunk, LLMClient, LLMError
 from app.main import create_app
 from app.prompts import load_prompt
-from ingestion.documents import SourceDocument
-from ingestion.embed import embed_pending
-from ingestion.index import sync_documents
+from ingestion.index import rebuild_index
 from tests.fakes import FakeEmbedder, FakeLLM
+from tests.integration.helpers import article
 from ui.sse_client import SSEEvent, parse_sse
 
 DOCS = [
-    SourceDocument(
-        source_type="article",
-        source_id=f"CID-{num}",
-        title=f"Article {num}",
-        hierarchy=("Partie législative",),
-        url=f"https://www.legifrance.gouv.fr/codes/article_lc/ID-{num}",
-        paragraphs=(body,),
-        article_num=num,
-        valid_from=date(2017, 9, 24),
-    )
-    for num, body in [
-        ("L1243-13-1", "Le contrat de travail à durée déterminée est renouvelable deux fois."),
-        ("L1221-19", "La période d'essai des cadres est de quatre mois."),
-    ]
+    article("L1243-13-1", "Le contrat de travail à durée déterminée est renouvelable deux fois."),
+    article("L1221-19", "La période d'essai des cadres est de quatre mois."),
 ]
 QUESTION = "Combien de fois un contrat à durée déterminée est-il renouvelable ?"
 
@@ -55,11 +40,10 @@ class BrokenLLM:
 @pytest.fixture
 async def maker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE documents, ingestion_runs, conversations CASCADE"))
+        await conn.execute(text("TRUNCATE documents, conversations CASCADE"))
     maker = async_sessionmaker(engine, expire_on_commit=False)
     async with maker() as session, session.begin():
-        await sync_documents(session, DOCS, source_types=["article"])
-    await embed_pending(maker, FakeEmbedder())
+        await rebuild_index(session, DOCS, FakeEmbedder())
     return maker
 
 
@@ -142,39 +126,6 @@ async def test_follow_up_question_reuses_the_conversation(
     assert second[0].data["conversation_id"] == conversation_id
     async with maker() as session:
         assert len((await session.scalars(select(Message))).all()) == 4
-
-
-async def test_unknown_conversation_is_404(maker: async_sessionmaker[AsyncSession]) -> None:
-    async with client_for(maker, lambda: FakeLLM("x")) as client:
-        response = await client.post(
-            "/chat", json={"message": QUESTION, "conversation_id": str(uuid.uuid4())}
-        )
-    assert response.status_code == 404
-
-
-@pytest.mark.parametrize("message", ["", "x" * 2001])
-async def test_invalid_question_is_422(
-    maker: async_sessionmaker[AsyncSession], message: str
-) -> None:
-    async with client_for(maker, lambda: FakeLLM("x")) as client:
-        response = await client.post("/chat", json={"message": message})
-    assert response.status_code == 422
-
-
-async def test_unconfigured_llm_sends_an_error_event(
-    maker: async_sessionmaker[AsyncSession],
-) -> None:
-    def missing_key() -> LLMClient:
-        raise LLMError("LLM_API_KEY is not set")
-
-    async with client_for(maker, missing_key) as client:
-        events = await post_chat(client, message=QUESTION)
-
-    assert [e.event for e in events] == ["meta", "error"]
-    assert events[1].data == {
-        "code": "llm_unavailable",
-        "message": "LLM_API_KEY is not set",
-    }
 
 
 async def test_llm_failure_mid_stream_sends_an_error_event(

@@ -18,18 +18,11 @@ class Embedder(Protocol):
     @property
     def dimension(self) -> int: ...
 
-    @property
-    def max_input_tokens(self) -> int:
-        """Longer inputs are truncated by the model."""
-        ...
-
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         """One unit-length vector per text (cosine similarity = dot product)."""
         ...
 
     def embed_query(self, text: str) -> list[float]: ...
-
-    def count_tokens(self, text: str) -> int: ...
 
 
 def is_in_hf_cache(model_name: str) -> bool:
@@ -74,10 +67,6 @@ class SentenceTransformerEmbedder:
         if dimension is None:
             raise ValueError(f"{model_name} does not report its embedding dimension")
         self._dimension = int(dimension)
-        max_tokens = self._model.max_seq_length
-        if max_tokens is None:
-            raise ValueError(f"{model_name} does not report its maximum input length")
-        self._max_input_tokens = int(max_tokens)
 
     @property
     def model_name(self) -> str:
@@ -86,10 +75,6 @@ class SentenceTransformerEmbedder:
     @property
     def dimension(self) -> int:
         return self._dimension
-
-    @property
-    def max_input_tokens(self) -> int:
-        return self._max_input_tokens
 
     @property
     def device(self) -> str:
@@ -110,6 +95,3 @@ class SentenceTransformerEmbedder:
             [text], normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False
         )
         return _to_lists(vectors)[0]
-
-    def count_tokens(self, text: str) -> int:
-        return len(self._model.tokenizer(text, add_special_tokens=True)["input_ids"])

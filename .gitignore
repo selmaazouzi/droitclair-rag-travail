@@ -1,42 +1,34 @@
 # Python
 __pycache__/
-*.py[cod]
 .venv/
-*.egg-info/
-build/
 dist/
 
 # Tooling caches
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
-.coverage
-htmlcov/
 
 # Secrets
 .env
 .env.*
 !.env.example
 
-# Raw source dumps (re-downloadable)
+# Raw source dumps
 data/
 
-# Claude Code (local only)
+# Claude Code
 CLAUDE.md
 CLAUDE.local.md
 .claude/
 
-# Logs and notebook checkpoints
+# Logs
 *.log
-.ipynb_checkpoints/
 
-# Chainlit: generated files, except the UI configuration
-**/.chainlit/*
-!ui/.chainlit/config.toml
-!ui/.chainlit/translations/
+# Chainlit generated files
+/.chainlit/
+.files/
 ui/.chainlit/translations/*
 !ui/.chainlit/translations/fr-FR.json
-.files/
 
 # OS / editors
 .DS_Store

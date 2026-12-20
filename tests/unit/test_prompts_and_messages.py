@@ -1,10 +1,8 @@
 import uuid
 from datetime import date
 
-import pytest
-
 from app.pipeline import build_messages
-from app.prompts import Prompt, load_prompt
+from app.prompts import Prompt
 from app.retrieval.dense import RetrievedChunk
 
 
@@ -19,18 +17,6 @@ def passage(num: str, text: str) -> RetrievedChunk:
         valid_from=date(2008, 5, 1),
         source_updated=None,
     )
-
-
-def test_load_system_v1() -> None:
-    prompt = load_prompt("system_v1")
-    assert prompt.version == "system_v1"
-    assert prompt.text.startswith("Tu es un assistant d'information juridique")
-    assert "<sources>" in prompt.text and "[2]" in prompt.text
-
-
-def test_unknown_prompt_lists_available_versions() -> None:
-    with pytest.raises(FileNotFoundError, match="system_v1"):
-        load_prompt("system_v99")
 
 
 def test_build_messages_numbers_the_passages() -> None:

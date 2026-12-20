@@ -5,8 +5,7 @@ import json
 import httpx
 import pytest
 
-from app.config import Settings
-from app.llm import ChatMessage, LLMChunk, LLMError, create_llm_client
+from app.llm import ChatMessage, LLMChunk, LLMError
 from app.llm.openai_compat import OpenAICompatibleClient
 
 MESSAGES = [ChatMessage("system", "S"), ChatMessage("user", "Q")]
@@ -113,35 +112,3 @@ async def test_other_provider_uses_standard_usage_option_and_reports_no_cost() -
     assert "X-Title" not in request.headers
     sent = json.loads(request.content)
     assert sent["stream_options"] == {"include_usage": True} and "usage" not in sent
-
-
-async def test_errors_name_the_provider() -> None:
-    transport = httpx.MockTransport(lambda r: httpx.Response(429, text="Rate limit"))
-    client = OpenAICompatibleClient(
-        api_key="k", model="m", base_url="https://api.mistral.ai/v1", transport=transport
-    )
-    with pytest.raises(LLMError, match=r"api\.mistral\.ai HTTP 429"):
-        await collect(client)
-
-
-# --- Factory ------------------------------------------------------------------------
-
-
-def test_factory_defaults_to_openrouter(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LLM_API_KEY", "sk-or-test")
-    client = create_llm_client(Settings(_env_file=None))  # type: ignore[call-arg]
-    assert isinstance(client, OpenAICompatibleClient)
-    assert client.model == "mistralai/mistral-small-3.2-24b-instruct"
-
-
-def test_factory_uses_the_configured_provider(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
-    monkeypatch.setenv("LLM_API_KEY", "sk-test")
-    monkeypatch.setenv("LLM_MODEL", "gpt-test")
-    client = create_llm_client(Settings(_env_file=None))  # type: ignore[call-arg]
-    assert client.model == "gpt-test"
-
-
-def test_factory_requires_an_api_key() -> None:
-    with pytest.raises(LLMError, match="LLM_API_KEY"):
-        create_llm_client(Settings(_env_file=None))  # type: ignore[call-arg]

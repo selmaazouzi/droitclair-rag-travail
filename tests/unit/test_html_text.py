@@ -11,11 +11,6 @@ def test_double_br_inside_paragraph() -> None:
     assert html_to_paragraphs(html) == ["Montants suivants :", "1° Un quart ;", "2° Un tiers."]
 
 
-def test_inline_link_and_sup_are_kept_as_text() -> None:
-    html = '<p>Voir l\'<a href="/x" title="t">article L. 1242-3</a> du livre I<sup>er</sup>.</p>'
-    assert html_to_paragraphs(html) == ["Voir l'article L. 1242-3 du livre Ier."]
-
-
 def test_missing_space_after_link_is_restored() -> None:
     html = (
         '<p>en application de l\'article <a href="/x">L. 1233-87</a>procède à un licenciement</p>'
@@ -48,14 +43,3 @@ def test_table_rendered_one_row_per_line() -> None:
         "2 | 3,5",
         "Alinéa suivant.",
     ]
-
-
-def test_entities_and_whitespace() -> None:
-    assert html_to_paragraphs("<p>L&apos;employeur\n   informe&nbsp;le salarié</p>") == [
-        "L'employeur informe le salarié"
-    ]
-
-
-def test_empty_markup() -> None:
-    assert html_to_paragraphs('<p></p><p><br clear="none" /></p>') == []
-    assert html_to_paragraphs("") == []

@@ -12,7 +12,7 @@ Le projet est avant tout une démonstration d'ingénierie **LLMOps de bout en bo
 - évaluation chiffrée et automatisée en CI ;
 - garde-fous adaptés au domaine juridique ;
 - observabilité complète (traces, coûts, latence, feedback) ;
-- gestion de la fraîcheur des données (ré-ingestion incrémentale).
+- gestion de la fraîcheur des données (réindexation régulière à partir de Légifrance).
 
 **Principe directeur : chaque modification qui touche la qualité (prompt, modèle, chunking, retrieval) est mesurée sur le jeu de test avant d'être adoptée.**
 
@@ -46,7 +46,7 @@ Compléter avec les **fiches pratiques** officielles sur ces thèmes, qui couvre
 2. **Configuration par variables d'environnement** (Pydantic Settings). Aucun secret dans le code ni dans le dépôt.
 3. **Prompts versionnés** : chaque prompt est un fichier texte dans `app/prompts/`, avec un identifiant de version tracé dans Langfuse.
 4. **Fournisseurs interchangeables** : LLM, embeddings et reranker derrière des interfaces (`Protocol`) pour pouvoir comparer les implémentations.
-5. **Ingestion idempotente** : relancer l'ingestion ne crée pas de doublons ; seuls les documents dont le contenu a changé sont recalculés (empreinte SHA-256).
+5. **Ingestion reproductible** : l'index est reconstruit entièrement à partir de l'instantané local (`data/`) ; relancer l'ingestion sur le même instantané donne le même index, sans doublons.
 6. **Citations vérifiables** : toute affirmation juridique de la réponse renvoie à un passage effectivement fourni au modèle.
 7. **Tout est mesuré** : chaque requête est tracée, chaque version est évaluée.
 
@@ -110,14 +110,12 @@ droitclair-rag-travail/
 │   └── STRUCTURE.md             # rôle de chaque fichier de code existant
 ├── ingestion/
 │   ├── __init__.py
-│   ├── cli.py                   # point d'entrée : python -m ingestion.cli run
-│   ├── sources/
-│   │   ├── code_travail.py      # chargement JSON Code du travail
-│   │   └── fiches.py            # chargement fiches pratiques
-│   ├── filters.py               # périmètre + articles en vigueur
-│   ├── normalize.py             # normalisation des numéros d'articles
-│   ├── chunking.py
-│   └── index.py                 # embeddings + upsert Postgres
+│   ├── cli.py                   # python -m ingestion.cli fetch / index
+│   ├── legifrance.py            # client de l'API Légifrance
+│   ├── code_travail.py          # sommaire, périmètre, articles, instantané
+│   ├── html_text.py             # HTML des articles -> alinéas
+│   ├── fiches.py                # chargement fiches pratiques (plus tard)
+│   └── index.py                 # embeddings + reconstruction de l'index
 ├── app/
 │   ├── __init__.py
 │   ├── main.py                  # création de l'app FastAPI
@@ -199,9 +197,9 @@ Le dépôt `SocialGouv/legi-data` (copie JSON quotidienne du Code) a été écar
   | III — Rupture du CDI | 221 | 133 |
   | IV — CDD | 59 | 11 |
 
-- **Article** (`/consult/getArticle`, corps `{"id": <id de version>}`) : `texte` est du texte brut où les sauts d'alinéa sont perdus ; `texteHtml` sépare les alinéas par `<br/>` et sert donc au découpage par alinéa (9.3). `nota` contient des précisions d'entrée en vigueur. `context.titresTM` donne la hiérarchie de l'article.
+- **Article** (`/consult/getArticle`, corps `{"id": <id de version>}`) : `texte` est du texte brut où les sauts d'alinéa sont perdus ; `texteHtml` sépare les alinéas par `<br/>` : c'est lui qui est converti en texte, un alinéa par ligne (9.3). `nota` contient des précisions d'entrée en vigueur. `context.titresTM` donne la hiérarchie de l'article.
 - Les dates d'article (`dateDebut`, `dateFin`) sont en millisecondes depuis l'epoch ; `32472144000000` (2999-01-01) signifie « sans date de fin ».
-- `documents.source_id` reçoit le `cid` de l'article : stable d'une version à l'autre, il permet à la ré-ingestion de détecter une **modification** plutôt qu'une suppression suivie d'un ajout.
+- `documents.source_id` reçoit le `cid` de l'article : stable d'une version à l'autre, il identifie l'article quelle que soit sa version.
 - `GET /consult/ping` répond `pong` en `text/plain` et renvoie une erreur 500 si la requête envoie `Accept: application/json`.
 - Débit : l'extraction de SocialGouv se limite à environ 20 requêtes par seconde avec relances automatiques. On adopte la même prudence (environ 700 appels pour le périmètre, soit moins d'une minute).
 
@@ -226,7 +224,6 @@ CREATE TABLE documents (
     url             TEXT NOT NULL,
     valid_from      DATE,                     -- début de vigueur (articles)
     source_updated  DATE,                     -- date de mise à jour (fiches)
-    content_hash    TEXT NOT NULL,            -- SHA-256 du contenu normalisé
     ingested_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX ON documents (article_num);
@@ -236,8 +233,8 @@ CREATE TABLE chunks (
     document_id     UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     chunk_index     INT NOT NULL,
     content         TEXT NOT NULL,            -- texte avec en-tête hiérarchique
-    embedding       vector(1024),             -- NULL tant que non calculé (§9.4)
-    embedding_model TEXT,                     -- modèle qui a produit le vecteur
+    embedding       vector(1024) NOT NULL,
+    embedding_model TEXT NOT NULL,            -- modèle qui a produit le vecteur
     tsv             tsvector GENERATED ALWAYS AS (to_tsvector('french_unaccent', content)) STORED,
     UNIQUE (document_id, chunk_index)
 );
@@ -260,55 +257,44 @@ CREATE TABLE messages (
     feedback_comment TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
-CREATE TABLE ingestion_runs (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    started_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    finished_at     TIMESTAMPTZ,
-    docs_added      INT, docs_updated INT, docs_removed INT, docs_unchanged INT,
-    index_version   TEXT                      -- tracé dans Langfuse avec chaque requête
-);
 ```
 
 Le schéma est créé via des migrations Alembic, pas à la main.
 
 ## 9. Pipeline d'ingestion
 
-L'ingestion se fait en trois étapes, une par dossier ; seule la première utilise le réseau :
+L'ingestion tient en deux commandes ; seule la première utilise le réseau :
 
 ```
-python -m ingestion.cli fetch [--date AAAA-MM-JJ] [--force]   # API -> articles_bruts/ (puis clean)
-python -m ingestion.cli clean                                 # articles_bruts/ -> articles/
-python -m ingestion.cli run [--dry-run] [--only articles]     # articles/ -> PostgreSQL
-python -m ingestion.cli embed [--batch-size N]                # chunks -> vecteurs (modèle local)
+python -m ingestion.cli fetch [--date AAAA-MM-JJ]   # API Légifrance -> data/
+python -m ingestion.cli index                       # data/ -> vecteurs -> PostgreSQL (environ une minute)
 ```
 
 Instantané dans `data/legifrance/code_travail/` :
 
-| Fichier | Écrit par | Contenu |
-|---|---|---|
-| `manifest.json` | `fetch` | date de vigueur demandée, date de téléchargement, nombre d'articles |
-| `toc.json` | `fetch` | sommaire complet du code (structure, sans texte) |
-| `articles_bruts/<id>.json` | `fetch` | réponse brute de `getArticle`, **tous les champs** (52), une par version d'article |
-| `articles/<numéro>.json` | `clean` | article **nettoyé** : seulement ce qui est indexé (identifiant stable, numéro, titre, URL, date d'entrée en vigueur, position dans le code, alinéas en texte brut, note) |
+| Fichier | Contenu |
+|---|---|
+| `toc.json` | sommaire complet du code à la date demandée (structure, sans texte) |
+| `articles_bruts/<id>.json` | réponse brute de `getArticle`, **tous les champs** (52), une par version d'article |
 
-- `fetch` réutilise les fichiers bruts déjà présents (une version d'article ne change jamais), sauf `--force`, supprime ceux des versions sorties du périmètre, puis lance `clean`. `--date` choisit la version des textes en vigueur à cette date (par défaut : aujourd'hui).
+- `fetch` réutilise les fichiers bruts déjà présents (une version d'article ne change jamais) et écrit `toc.json` en dernier : un instantané ne référence jamais un article absent du disque. `--date` choisit la version des textes en vigueur à cette date (par défaut : aujourd'hui). Les fichiers des versions sorties du périmètre restent sur le disque mais ne sont plus lus.
 - Les fichiers bruts sont conservés intégralement : des champs aujourd'hui inutilisés pourront servir plus tard (`lienConcordes` pour les anciens numéros d'articles, `lienCitations`, historique des versions) sans retélécharger.
-- `clean` se relance seul après une modification du code de nettoyage (`ingestion/html_text.py`, `parse_article`).
-- `run` lit uniquement `articles/` ; il refuse de s'exécuter si leur nombre diffère de celui du `manifest.json` (nettoyage oublié). `--dry-run` exécute toute la chaîne, y compris la comparaison avec la base, dans une transaction annulée à la fin.
-- `data/` n'est pas versionné ; la date de l'instantané (`manifest.json`) sert pour la mention « mise à jour le … » exigée par la Licence Ouverte.
+- `index` lit les articles du périmètre dans le sommaire, les convertit en texte (9.3), les vectorise, puis **remplace tout l'index** (9.4).
+- `data/` n'est pas versionné.
+
+**Décision du 20 décembre 2026 : ingestion simplifiée.** La première version comptait quatre étapes (`fetch`, `clean` vers un dossier `articles/` nettoyé, `run` avec synchronisation incrémentale par empreinte SHA-256, `embed` des seuls chunks modifiés), un journal `ingestion_runs` avec `index_version`, un découpage par alinéa optionnel (`CHUNK_MAX_TOKENS`) et une normalisation des numéros d'articles. Pour 686 articles qui changent rarement, reconstruire tout l'index prend environ une minute : la synchronisation incrémentale ne réglait aucun problème réel et coûtait environ 700 lignes de code et de tests. Les textes indexés sont restés identiques à l'octet près (vérifié sur les 686 articles), donc la qualité du retrieval est inchangée. À reconsidérer si le corpus grossit fortement (fiches, autres parties du code).
 
 ### 9.1 Filtrage du périmètre
 
 ```python
-SCOPE_PATTERN = re.compile(r"^[LRD]12[2-4]\d")  # appliqué au numéro normalisé
+SCOPE_PATTERN = re.compile(r"^[LRD]12[2-4]\d")
 ```
 
-Un article est retenu si son numéro normalisé correspond au motif **et** s'il est en vigueur. Les fiches sont retenues par thème (contrat de travail, période d'essai, CDD, rupture, démission, licenciement, rupture conventionnelle) ; la liste des thèmes est dans la configuration.
+Un article est retenu si son numéro correspond au motif **et** s'il est en vigueur. Les numéros du sommaire sont déjà sous forme canonique (`L1237-19`) : les 686 du périmètre ont été vérifiés. Les fiches sont retenues par thème (contrat de travail, période d'essai, CDD, rupture, démission, licenciement, rupture conventionnelle) ; la liste des thèmes est dans la configuration.
 
 ### 9.2 Normalisation des numéros d'articles
 
-Fonction pure `normalize_article_ref(text: str) -> str | None`, utilisée **à l'ingestion et sur les requêtes utilisateur**.
+Prévue **côté requêtes** (phase 4), avec le code qui s'en servira : l'ingestion n'en a pas besoin (9.1). Fonction pure `normalize_article_ref(text: str) -> str | None`.
 
 | Entrée | Sortie |
 |---|---|
@@ -323,7 +309,7 @@ Prévoir aussi `extract_article_refs(text: str) -> list[str]` qui trouve toutes 
 
 ### 9.3 Chunking
 
-- **Articles** : un article = un chunk, **sans découpage** : le nombre de chunks est égal au nombre d'articles (686). Le plus long article du périmètre (L1233-58) fait environ 1 700 tokens, bien en dessous de la limite de `bge-m3` (8 192). Le découpage par alinéa avec chevauchement d'un alinéa reste disponible via `CHUNK_MAX_TOKENS` (par exemple 800), pour une évaluation comparative.
+- **Articles** : un article = un chunk, **sans découpage** : le nombre de chunks est égal au nombre d'articles (686). Le plus long article du périmètre (L1233-58) fait environ 1 700 tokens, bien en dessous de la limite de `bge-m3` (8 192). Un découpage par alinéa ne sera ajouté que si l'évaluation montre un gain.
 - **Fiches** : découpage par section (titres de la fiche), cible 300 à 600 tokens.
 - **Chaque chunk commence par un en-tête** :
 
@@ -337,15 +323,15 @@ NOTA : <note de l'article, s'il y en a une>
 - L'en-tête reprend les **titres complets** des sections : ils portent du sens (« Rupture d'un commun accord… ») utile aux recherches lexicale et vectorielle. À réévaluer en phase 4 si le bruit l'emporte.
 - La **note** (`nota`) de l'article est incluse : elle précise souvent les conditions d'entrée en vigueur.
 - Le tableau de L1235-3 (barème des indemnités) est restitué ligne par ligne, cellules séparées par « | ».
-- Le nombre de tokens est **estimé** (3,5 caractères par token) tant que le tokenizer de `bge-m3` n'est pas branché (phase 3). Résultat sur l'instantané du 5 novembre 2026 : 686 articles → 686 chunks, médiane d'environ 250 tokens, maximum environ 1 700.
+- Taille sur l'instantané du 5 novembre 2026 (estimation à 3,5 caractères par token) : 686 articles → 686 chunks, médiane d'environ 250 tokens, maximum environ 1 700.
 
-### 9.4 Indexation incrémentale
+### 9.4 Reconstruction de l'index
 
-1. Calculer l'empreinte de chaque document (`documents.content_hash`) : SHA-256 du document normalisé **et des chunks qui en sont tirés**. Un changement de réglage du découpage modifie donc l'empreinte et provoque le re-découpage des documents concernés.
-2. Comparer avec la base : nouveau → insérer ; hash différent → remplacer document et chunks ; absent de la source → supprimer.
-3. Les chunks nouveaux ou modifiés sont enregistrés avec un embedding NULL. L'étape `embed` calcule les vecteurs des chunks sans embedding **ou** dont `embedding_model` diffère du modèle configuré : changer `EMBEDDING_MODEL` recalcule tout, sans jamais mélanger deux modèles. Les vecteurs sont normalisés (similarité cosinus) et enregistrés par lots : une exécution interrompue reprend où elle s'était arrêtée. Le groupe de dépendances `ml` (sentence-transformers, torch) n'est pas installé en CI, où les modèles sont simulés.
-4. Enregistrer les compteurs dans `ingestion_runs` et générer un `index_version`. L'`index_version` est une empreinte de l'ensemble `(source_id, content_hash)` : un contenu identique donne la même version.
-5. **Garde-fou** : si une source renvoie moins de la moitié des documents déjà indexés pour son type, l'ingestion s'arrête sans rien supprimer (une panne de l'API ne doit pas vider l'index).
+1. Vectoriser le texte de chaque article avec le modèle configuré (`EMBEDDING_MODEL`, par défaut `bge-m3`) ; les vecteurs sont normalisés (similarité cosinus). Le modèle d'une autre dimension que la colonne (1024) est refusé.
+2. Dans **une seule transaction** : supprimer tous les documents (leurs chunks suivent, `ON DELETE CASCADE`), puis insérer chaque article et son chunk avec son vecteur et `embedding_model`. L'API continue de répondre avec l'ancien index jusqu'à la validation ; une erreur laisse l'ancien index intact.
+3. La recherche ne compare que les chunks vectorisés par le modèle configuré : changer `EMBEDDING_MODEL` impose de relancer `index`, sans jamais mélanger deux modèles.
+4. Le groupe de dépendances `ml` (sentence-transformers, torch) n'est pas installé en CI, où le modèle est simulé.
+5. Une source incomplète ne peut pas vider l'index : `index` refuse un instantané dont un article du sommaire manque sur le disque, et `fetch` échoue sans écrire de sommaire si l'API est en panne.
 
 ## 10. Pipeline de requête
 
@@ -453,7 +439,7 @@ Vérifie la connexion à la base et la disponibilité du modèle d'embedding.
 ## 13. Observabilité
 
 - Une **trace Langfuse par requête**, un **span par étape** du pipeline.
-- Métadonnées systématiques sur la trace : `prompt_version`, `llm_model`, `embedding_model`, `reranker_model`, `index_version`, `scope_category`.
+- Métadonnées systématiques sur la trace : `prompt_version`, `llm_model`, `embedding_model`, `reranker_model`, `scope_category`.
 - Sur les spans de retrieval : identifiants et scores des chunks à chaque étape (lexical, dense, fusion, rerank), pour pouvoir diagnostiquer une mauvaise réponse.
 - Usage de tokens et coût sur les appels LLM.
 - Feedback utilisateur rattaché comme score à la trace.
@@ -530,7 +516,6 @@ LANGFUSE_SECRET_KEY=
 LANGFUSE_HOST=
 RATE_LIMIT_PER_MINUTE=20
 DATA_DIR=data                   # instantanés bruts écrits par `ingestion.cli fetch`
-CHUNK_MAX_TOKENS=               # vide : un article = un chunk
 ```
 
 Chaque étape du pipeline doit pouvoir être désactivée par configuration (`ENABLE_RERANK`, `ENABLE_LEXICAL`, `ENABLE_QUERY_REWRITE`) pour les évaluations comparatives.
@@ -539,7 +524,8 @@ Cette liste est la configuration **cible**. Un réglage n'entre dans `app/config
 
 ## 16. Tests
 
-- **Unitaires** : normalisation et extraction des références, filtrage du périmètre, chunking (en-têtes, découpage par alinéa), calcul d'empreinte, fusion RRF, vérification des citations, masquage des données personnelles, parsing des événements SSE.
+- **Unitaires** : filtrage du périmètre, lecture des articles et texte indexé (en-tête, alinéas, note), normalisation et extraction des références (phase 4), fusion RRF, vérification des citations, masquage des données personnelles.
+- **Seulement les tests nécessaires** (décision du 20 décembre 2026) : un test protège une logique du projet qui peut casser (lecture des données, vérification des citations, flux du LLM, chaîne complète, concordance ORM / migrations). Pas de test du comportement des bibliothèques (validation Pydantic ou FastAPI), des valeurs par défaut, ni des cas déjà couverts par un autre test.
 - **Intégration** : ingestion sur un petit échantillon fixe de documents (fixtures) dans une base Postgres de test, puis requête de bout en bout avec un LLM simulé.
 - Les tests ne doivent jamais appeler d'API payante ; les clients LLM sont simulés.
 
@@ -550,14 +536,14 @@ Ne passer à la phase suivante que lorsque le critère de fin est atteint.
 | Phase | Contenu | Critère de fin |
 |---|---|---|
 | 0. Mise en place | Dépôt, `uv`, ruff, mypy, pytest, docker-compose (Postgres + pgvector), Alembic, CI lint + tests | `docker compose up` démarre la base ; la CI passe |
-| 1. Données | Inspection des sources, parsers, filtrage, normalisation, chunking, indexation incrémentale | Rapport du nombre d'articles par titre ; une requête SQL retrouve L1237-19 ; relancer l'ingestion ne modifie rien |
+| 1. Données | Inspection des sources, parsers, filtrage, texte indexé, indexation | Rapport du nombre d'articles par titre ; une requête SQL retrouve L1237-19 ; relancer l'ingestion donne le même index (atteint ; ingestion simplifiée le 20 décembre 2026, §9) |
 | 2. Jeu de test | Format JSONL, script de validation du fichier | ~100 questions validées et versionnées |
 | 3. Version minimale (commencée avant la fin de la phase 2, à la demande du porteur, pour des tests manuels ; critère de fin inchangé) | Recherche vectorielle seule, prompt v1, `/chat` en SSE, Chainlit, Langfuse de base, déploiement | Réponse correcte avec citation sur une URL publique ; premier rapport d'évaluation (référence) |
 | 4. Qualité du retrieval | Lexical + RRF, puis rerank, puis reformulation | Un rapport d'évaluation par ajout, gains documentés |
 | 5. Évaluation en CI | RAGAS, métriques maison, comparaison à `main` | La CI bloque une régression |
 | 6. Garde-fous | Section 12 complète | > 90 % de bon comportement sur les catégories hors périmètre et litiges |
 | 7. Observabilité et feedback | Métadonnées complètes, feedback relié aux traces, coûts | Depuis un feedback négatif, on retrouve toute la trace |
-| 8. Fraîcheur et finitions | `reingest.yml` hebdomadaire, README (schéma, résultats, limites), démo | Une modification simulée d'un article est détectée et réindexée |
+| 8. Fraîcheur et finitions | `reingest.yml` hebdomadaire, README (schéma, résultats, limites), démo | Une modification simulée d'un article apparaît dans l'index après la réindexation planifiée |
 
 ## 18. Conventions de code
 

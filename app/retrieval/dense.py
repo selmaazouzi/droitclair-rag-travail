@@ -43,7 +43,7 @@ async def dense_search(
             Document.source_updated,
         )
         .join(Document)
-        .where(Chunk.embedding.is_not(None), Chunk.embedding_model == model_name)
+        .where(Chunk.embedding_model == model_name)
         .order_by(distance)
         .limit(top_k)
     )

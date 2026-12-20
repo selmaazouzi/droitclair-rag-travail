@@ -9,25 +9,27 @@
 [![CI](https://github.com/selmaazouzi/droitclair-rag-travail/actions/workflows/ci.yml/badge.svg)](https://github.com/selmaazouzi/droitclair-rag-travail/actions/workflows/ci.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![PostgreSQL + pgvector](https://img.shields.io/badge/PostgreSQL-16%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
+![Chainlit](https://img.shields.io/badge/UI-Chainlit-F80061)
+![Streaming SSE](https://img.shields.io/badge/r%C3%A9ponse-streaming%20SSE-FF6F00)
+![RAG](https://img.shields.io/badge/RAG-r%C3%A9ponses%20sourc%C3%A9es-7B3FE4)
 ![Données : Licence Ouverte 2.0](https://img.shields.io/badge/donn%C3%A9es-Licence%20Ouverte%202.0-198754)
 
 <img src="docs/images/periode_essai.png" width="820" alt="DroitClair répond à une question sur la période d'essai d'un cadre, avec les articles du Code du travail cités en sources">
 
 </div>
 
-> ⚠️ DroitClair donne une **information juridique générale**, pas un conseil personnalisé. La convention collective ou le contrat de travail peuvent prévoir des dispositions plus favorables.
+> [!NOTE]
+> DroitClair aide à comprendre les règles générales du Code du travail. Pour une situation précise, pensez à consulter aussi votre convention collective et votre contrat de travail : ils peuvent vous accorder des droits plus favorables.
 
-## En bref
+## Vue d'ensemble
 
-DroitClair est un assistant de type **RAG** (*Retrieval-Augmented Generation*) : avant de répondre, il retrouve les articles pertinents du Code du travail, puis demande à un modèle de langage de rédiger une réponse **uniquement à partir de ces articles**, chaque affirmation renvoyant à sa source.
+DroitClair est un assistant **RAG** (*Retrieval-Augmented Generation*) : il retrouve les articles pertinents du Code du travail, puis fait rédiger par un modèle de langage une réponse fondée **uniquement sur ces articles**.
 
-- **Sources officielles uniquement** : les 686 articles en vigueur du Code du travail sur le contrat de travail, récupérés par l'API Légifrance de la DILA.
-- **Réponses sourcées et vérifiées** : chaque affirmation porte un numéro de source `[n]` ; les citations qui ne renvoient à aucun article fourni sont retirées automatiquement, et les sources citées sont des liens vers Légifrance.
-- **Transparence** : l'interface montre les articles retrouvés et leur score de similarité, le modèle utilisé, le temps de réponse et le coût de chaque question.
-- **Réponse en direct**, mot à mot, grâce au streaming (Server-Sent Events).
-- **Modèle de langage interchangeable** : n'importe quelle API compatible OpenAI (OpenRouter par défaut, OpenAI, Mistral, Hugging Face…), choisie dans `.env` par son URL, sa clé et le nom du modèle, sans changer le code.
-
-Le projet est aussi une démonstration d'**ingénierie LLMOps de bout en bout** : ingestion incrémentale et idempotente, choix techniques documentés et mesurables, tests sur une vraie base de données, intégration continue.
+- **Sources officielles** : 686 articles en vigueur sur le contrat de travail, issus de l'API Légifrance.
+- **Citations vérifiées** : chaque affirmation renvoie à un article `[n]` lié à Légifrance ; les citations invalides sont retirées.
+- **Transparence** : articles retrouvés, modèle, temps de réponse et coût affichés à chaque question.
+- **LLM interchangeable** : toute API compatible OpenAI.
 
 ## Exemples
 
@@ -60,35 +62,16 @@ L'étape « 6 articles du Code trouvés » se déplie : on voit ce que le modèl
   <img src="docs/images/fonctionnement.svg" width="900" alt="Schéma de fonctionnement de DroitClair : préparation des données (API Légifrance, articles bruts, articles nettoyés, PostgreSQL + pgvector, vecteurs bge-m3) puis réponse à une question (vectoriser, chercher les 6 articles les plus proches, construire le prompt, générer avec le LLM, vérifier les citations)">
 </p>
 
-**Ingestion.** Le sommaire du Code du travail est téléchargé, filtré sur le périmètre (livre II : formation et exécution du contrat, rupture du CDI, CDD ; articles législatifs L et réglementaires R/D en vigueur), puis chaque article est récupéré, converti du HTML en alinéas propres et enregistré avec sa position dans le code. Une empreinte SHA-256 par article rend l'ingestion **idempotente** : une relance ne modifie rien, une nouvelle version d'article est détectée et seule elle est retraitée, y compris son vecteur.
-
-**Réponse à une question.** La question est transformée en vecteur par le même modèle que les articles (`bge-m3`), les 6 articles les plus proches sont retrouvés par similarité cosinus (index HNSW de pgvector), puis transmis au modèle de langage, numérotés, avec un prompt versionné qui lui impose de ne répondre qu'à partir de ces sources. La réponse est diffusée en direct ; ses citations sont ensuite vérifiées, et la question comme la réponse sont enregistrées.
-
 ## Choix techniques
 
-| Brique | Choix | Pourquoi |
-|---|---|---|
-| Source des données | API Légifrance (PISTE, DILA) | Source officielle de référence, structure complète du code, mises à jour détectables |
-| Embeddings | `BAAI/bge-m3` (1 024 dimensions), en local | Multilingue, bon en français, accepte des textes longs (8 192 tokens) : un article = un passage, sans découpage |
-| Base vectorielle | PostgreSQL 16 + pgvector | Une seule base pour les documents, la recherche vectorielle et la recherche plein texte (accents ignorés) |
-| LLM | Toute API compatible OpenAI ; par défaut OpenRouter, `mistralai/mistral-small-3.2-24b-instruct` | Un seul client générique ; OpenRouter donne une clé pour de nombreux modèles et renvoie le coût réel de chaque appel |
-| API | FastAPI, réponses en Server-Sent Events | Affichage mot à mot, événements typés (passages, texte, sources, statistiques) |
-| Interface | Chainlit | Simple cliente de l'API : aucune logique métier côté interface |
-| Qualité | uv, ruff, mypy `--strict`, pytest, GitHub Actions | Tests sur une vraie base pgvector ; modèles simulés en CI, aucun appel payant |
+- **Légifrance (API PISTE)** : la source officielle du Code du travail, avec sa structure et ses mises à jour.
+- **Embeddings `bge-m3`, en local** : bon en français et assez long pour indexer chaque article d'un seul tenant.
+- **PostgreSQL + pgvector** : une seule base pour les documents, la recherche vectorielle et le plein texte.
+- **LLM compatible OpenAI (OpenRouter par défaut)** : un seul client pour tous les modèles, avec le coût de chaque appel.
+- **FastAPI + SSE** : la réponse s'affiche mot à mot.
+- **Chainlit** : une interface légère, sans logique métier.
 
-Le détail des décisions et de leurs justifications est dans [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## Quelques chiffres
-
-| | |
-|---|---|
-| Articles indexés | **686** articles en vigueur (455 législatifs, 231 réglementaires), un passage par article |
-| Instantané des textes | version en vigueur au 5 novembre 2026 |
-| Temps de réponse observé | ~2 à 4 s avec `mistral-small-3.2` (OpenRouter) |
-| Coût observé | de 0,00004 $ à 0,0002 $ par question avec `mistral-small-3.2` |
-| Tests | 159 (130 unitaires, 29 d'intégration sur PostgreSQL) |
-
-Ces chiffres de temps et de coût proviennent de tests manuels. L'**évaluation chiffrée** de la qualité des réponses, sur un jeu de questions de référence, est la prochaine étape du projet.
+Détail et justification des décisions : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Démarrage rapide
 
@@ -103,10 +86,9 @@ cp .env.example .env            # renseigner LEGIFRANCE_CLIENT_ID / _SECRET et L
 docker compose -f infra/docker-compose.yml up -d
 uv run alembic upgrade head
 
-# 3. Données : téléchargement, indexation, vectorisation
+# 3. Données : téléchargement depuis Légifrance, puis indexation (~1 min)
 uv run python -m ingestion.cli fetch
-uv run python -m ingestion.cli run
-uv run python -m ingestion.cli embed      # télécharge bge-m3 (~2 Go) la première fois
+uv run python -m ingestion.cli index      # télécharge bge-m3 (~2 Go) la première fois
 ```
 
 Puis, dans deux terminaux :
@@ -134,7 +116,7 @@ La CI GitHub Actions exécute le lint, le typage et l'ensemble des tests sur une
 
 ```
 app/         API FastAPI : configuration, recherche, clients LLM, prompts, garde-fous, /chat
-ingestion/   chaîne d'ingestion : API Légifrance → data/ → PostgreSQL → vecteurs
+ingestion/   ingestion : API Légifrance → data/ → vecteurs → PostgreSQL
 ui/          interface Chainlit (thème, logo, traduction française)
 infra/       Docker Compose, Dockerfile, migrations Alembic
 tests/       tests unitaires et d'intégration
@@ -142,13 +124,6 @@ docs/        architecture, structure du code, captures d'écran
 ```
 
 Le rôle de chaque fichier est décrit dans [docs/STRUCTURE.md](docs/STRUCTURE.md).
-
-## Limites connues
-
-- **Périmètre** : contrat de travail uniquement (livre II du Code du travail). Pas encore de durée du travail, de salaire ou de congés, ni de conventions collectives ou de jurisprudence.
-- **Pas encore de garde-fous** : une question hors sujet n'est pas encore refusée explicitement.
-- **Pas de mémoire de conversation** : chaque question est traitée indépendamment.
-- **Recherche par le sens seulement** : la formulation de la question influe sur le classement des articles ; la recherche hybride et le reranking (phase 4) visent à le corriger.
 
 ## Sources et licence des données
 
