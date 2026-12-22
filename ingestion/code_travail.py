@@ -162,15 +162,22 @@ async def download_code_travail(client: LegifranceClient, dest: Path, *, on: dat
     return len(missing)
 
 
-def load_code_travail(snapshot: Path) -> list[Article]:
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    code_version: date | None  # version of the Code du travail (TOC "dateDebutVersion")
+    articles: list[Article]
+
+
+def load_code_travail(snapshot: Path) -> Snapshot:
     """Read the in-scope articles of the snapshot written by ``download_code_travail``."""
     toc_path = snapshot / "toc.json"
     if not toc_path.exists():
         raise FileNotFoundError(
             f"No snapshot in {snapshot}: run `python -m ingestion.cli fetch` first."
         )
+    toc = json.loads(toc_path.read_text(encoding="utf-8"))
     articles = []
-    for toc_article in select_in_scope(json.loads(toc_path.read_text(encoding="utf-8"))):
+    for toc_article in select_in_scope(toc):
         raw_path = snapshot / RAW_DIR / f"{toc_article.id}.json"
         if not raw_path.exists():
             raise FileNotFoundError(
@@ -179,4 +186,5 @@ def load_code_travail(snapshot: Path) -> list[Article]:
         articles.append(
             parse_article(json.loads(raw_path.read_text(encoding="utf-8")), toc_article)
         )
-    return articles
+    version = toc.get("dateDebutVersion")
+    return Snapshot(date.fromisoformat(version) if version else None, articles)

@@ -1,13 +1,14 @@
-"""The ``articles`` table and the async database engine.
+"""The ``articles`` and ``index_runs`` tables, and the async database engine.
 
-No migrations: the table is recreated by ``python -m ingestion.cli index``.
+No migrations: ``python -m ingestion.cli index`` recreates ``articles`` on every run and
+adds one row to ``index_runs``, a history that is created once and then kept.
 """
 
-from datetime import date
+from datetime import date, datetime
 from functools import lru_cache
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Date, Text
+from sqlalchemy import BigInteger, Date, DateTime, Float, Integer, Text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -39,6 +40,26 @@ class Article(Base):
     content: Mapped[str] = mapped_column(Text)  # indexed text: header, alinéas, nota
     embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIM))
     embedding_model: Mapped[str] = mapped_column(Text)  # model that produced the vector
+
+
+class IndexRun(Base):
+    """One run of ``python -m ingestion.cli index``: what was loaded, with what, at what cost."""
+
+    __tablename__ = "index_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    code_version: Mapped[date | None] = mapped_column(Date)  # Code du travail version used
+    article_count: Mapped[int] = mapped_column(Integer)
+    total_chars: Mapped[int] = mapped_column(Integer)  # text embedded, all articles
+    embedding_model: Mapped[str] = mapped_column(Text)
+    embedding_dim: Mapped[int] = mapped_column(Integer)  # numbers per vector
+    device: Mapped[str] = mapped_column(Text)  # "mps", "cuda" or "cpu"
+    vector_bytes: Mapped[int] = mapped_column(Integer)  # size of one stored vector
+    article_bytes: Mapped[int] = mapped_column(Integer)  # average stored size per article
+    table_bytes: Mapped[int] = mapped_column(BigInteger)  # whole articles table, with index
+    embedding_s: Mapped[float] = mapped_column(Float)  # time spent embedding
+    duration_s: Mapped[float] = mapped_column(Float)  # whole run, embedding included
 
 
 @lru_cache

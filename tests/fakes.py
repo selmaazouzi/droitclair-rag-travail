@@ -20,6 +20,7 @@ class FakeEmbedder:
     def __init__(self, model_name: str = "fake-bow", dimension: int = 1024) -> None:
         self.model_name = model_name
         self.dimension = dimension
+        self.device = "cpu"
 
     def _vector(self, text: str) -> list[float]:
         vector = [0.0] * self.dimension

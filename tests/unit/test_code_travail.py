@@ -201,6 +201,7 @@ def test_indexed_text_has_header_alineas_and_nota() -> None:
 REAL_ID = "LEGIARTI000035623969"  # id of the fixture article L1237-19
 
 SNAPSHOT_TOC: dict[str, Any] = {
+    "dateDebutVersion": "2026-11-01",
     "sections": [
         {
             "title": "Partie législative",
@@ -216,7 +217,7 @@ SNAPSHOT_TOC: dict[str, Any] = {
                 {"id": "OLD", "cid": "C-OLD", "num": "L1237-20", "etat": "ABROGE"},
             ],
         }
-    ]
+    ],
 }
 
 
@@ -263,11 +264,12 @@ async def test_load_reads_the_downloaded_snapshot(tmp_path: Path, payload: dict[
     async with fake_legifrance(payload, []) as client:
         await download_code_travail(client, tmp_path, on=date(2026, 11, 5))
 
-    articles = load_code_travail(tmp_path)
+    snapshot = load_code_travail(tmp_path)
 
-    assert len(articles) == 1  # the repealed article of the TOC is left out
-    assert articles[0].article_num == "L1237-19"
-    assert articles[0].hierarchy == ("Partie législative",)
+    assert snapshot.code_version == date(2026, 11, 1)
+    assert len(snapshot.articles) == 1  # the repealed article of the TOC is left out
+    assert snapshot.articles[0].article_num == "L1237-19"
+    assert snapshot.articles[0].hierarchy == ("Partie législative",)
 
 
 def test_load_incomplete_snapshot_fails(tmp_path: Path) -> None:

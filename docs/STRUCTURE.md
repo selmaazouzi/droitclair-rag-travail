@@ -2,7 +2,7 @@
 
 > Description de chaque fichier de code **existant**, tenue à jour à chaque création ou suppression de fichier.
 
-Dernière mise à jour : 20 décembre 2026 (simplification : ingestion en deux commandes `fetch` et `index` ; une seule table `articles`, sans migrations ni Alembic ; plus de `conversations` / `messages` ; dossiers à un seul fichier regroupés (`app/llm.py`, `app/db.py`, `app/retrieval.py`, `app/citations.py`, `app/chat.py`) ; `/health` dans `app/main.py` ; suppression de `app/cli.py` ; tests réduits aux nécessaires ; prompt système intégré à `app/pipeline.py`, dossier `app/prompts/` supprimé ; réponse Légifrance de test intégrée à `test_code_travail.py`, dossier `tests/fixtures/` supprimé).
+Dernière mise à jour : 22 décembre 2026 (historique des chargements : table `index_runs`, une ligne par `index`). Précédente, 20 décembre 2026 (simplification : ingestion en deux commandes `fetch` et `index` ; une seule table `articles`, sans migrations ni Alembic ; plus de `conversations` / `messages` ; dossiers à un seul fichier regroupés (`app/llm.py`, `app/db.py`, `app/retrieval.py`, `app/citations.py`, `app/chat.py`) ; `/health` dans `app/main.py` ; suppression de `app/cli.py` ; tests réduits aux nécessaires ; prompt système intégré à `app/pipeline.py`, dossier `app/prompts/` supprimé ; réponse Légifrance de test intégrée à `test_code_travail.py`, dossier `tests/fixtures/` supprimé).
 
 ## Vue d'ensemble
 
@@ -30,7 +30,7 @@ droitclair-rag-travail/
 | `app/citations.py` | Vérification des citations [n] (valides, inexistantes, réponse sans citation), retrait des citations inexistantes, texte d'avertissement. |
 | `app/llm.py` | Interface `LLMClient` et ses types (message, morceau de réponse, tokens et coût, erreur) ; client générique pour toute API compatible OpenAI (OpenRouter par défaut, OpenAI, Mistral, Hugging Face…) : `/chat/completions` en flux SSE, tokens de chaque appel (et coût avec OpenRouter), erreurs nommant le fournisseur ; `create_llm_client` le construit à partir de `LLM_BASE_URL`, `LLM_API_KEY` et `LLM_MODEL`. |
 | `app/embeddings.py` | Interface `Embedder` (texte -> vecteur) et son implémentation locale `SentenceTransformerEmbedder` (`bge-m3`, 1024 dimensions, GPU Apple détecté automatiquement). Partagée par l'ingestion (articles) et par l'API (questions). |
-| `app/db.py` | Table `articles` (un article par ligne : numéro, titre, URL, date d'entrée en vigueur, texte indexé, vecteur et modèle qui l'a produit) : c'est le schéma lui-même, sans migrations, recréé par `ingestion.cli index` ; moteur et sessions PostgreSQL asynchrones, créés au premier usage. |
+| `app/db.py` | Table `articles` (un article par ligne : numéro, titre, URL, date d'entrée en vigueur, texte indexé, vecteur et modèle qui l'a produit), recréée par `ingestion.cli index` ; table `index_runs` (une ligne par chargement : date, version du Code, nombre d'articles, modèle, appareil, taille des vecteurs, taille par article et totale, durées), créée une fois puis conservée. C'est le schéma lui-même, sans migrations ; moteur et sessions PostgreSQL asynchrones, créés au premier usage. |
 | `app/config.py` | Tous les réglages, lus depuis les variables d'environnement et `.env` (Pydantic Settings) : base de données, identifiants Légifrance, dossier `data/`, modèle d'embedding (nom, appareil, taille des lots), LLM, nombre de passages donnés au LLM. Seuls les réglages utilisés par le code y figurent. Une variable vide (`KEY=`) vaut « non définie ». |
 
 ## `ingestion/` — chaîne d'ingestion
@@ -40,11 +40,11 @@ Deux commandes : `fetch` (API Légifrance -> `data/`, seule étape réseau) puis
 | Fichier | Rôle |
 |---|---|
 | `ingestion/__init__.py` | Package de l'ingestion. |
-| `ingestion/cli.py` | Commandes `python -m ingestion.cli fetch` (télécharge les articles du périmètre) et `index` (reconstruit l'index avec `bge-m3`, environ une minute). |
+| `ingestion/cli.py` | Commandes `python -m ingestion.cli fetch` (télécharge les articles du périmètre) et `index` (reconstruit l'index avec `bge-m3`, environ une minute, et affiche le résumé du chargement). |
 | `ingestion/html_text.py` | Conversion du HTML Légifrance en alinéas de texte brut (paragraphes, sauts de ligne, liens, tableau ligne par ligne). |
-| `ingestion/index.py` | `rebuild_index` : vectorise tous les articles, puis supprime et recrée la table `articles` (`recreate_tables`) et la remplit, en une seule transaction ; l'API répond avec l'ancien index jusqu'à la fin. |
+| `ingestion/index.py` | `rebuild_index` : vectorise tous les articles, supprime et recrée la table `articles` (`recreate_tables`), la remplit, puis enregistre le chargement dans `index_runs` (tailles mesurées par PostgreSQL), en une seule transaction ; l'API répond avec l'ancien index jusqu'à la fin. |
 | `ingestion/legifrance.py` | Client de l'API Légifrance (PISTE) : un jeton OAuth par session, quelques requêtes à la fois, relances automatiques (429, 5xx, réseau) ; routes `tableMatieres` (sommaire) et `getArticle`. |
-| `ingestion/code_travail.py` | Spécifique au Code du travail : `Article` (un article lu dans l'instantané, avec son texte indexé : en-tête, alinéas, note), parcours du sommaire, filtre du périmètre (L, R, D 122x à 124x, en vigueur), lecture d'un article brut (`parse_article`), téléchargement de l'instantané (`fetch`) et lecture de l'instantané (`index`). |
+| `ingestion/code_travail.py` | Spécifique au Code du travail : `Article` (un article lu dans l'instantané, avec son texte indexé : en-tête, alinéas, note), parcours du sommaire, filtre du périmètre (L, R, D 122x à 124x, en vigueur), lecture d'un article brut (`parse_article`), téléchargement de l'instantané (`fetch`) et lecture de l'instantané avec la version du Code (`index`). |
 
 ## `ui/` — interface
 
@@ -85,7 +85,7 @@ Deux commandes : `fetch` (API Légifrance -> `data/`, seule étape réseau) puis
 | `tests/integration/helpers.py` | Fabrique de petits articles de test. |
 | `tests/integration/test_chat_api.py` | `POST /chat` de bout en bout (base réelle, faux modèles) : ordre des événements, passages, sources, texte final, erreur du LLM pendant la réponse. |
 | `tests/integration/test_pipeline.py` | Chaîne complète sur une vraie base avec faux modèles : passages trouvés, réponse diffusée, sources citées, citation inexistante retirée, réponse sans citation signalée. |
-| `tests/integration/test_index.py` | Reconstruction de l'index avec le faux modèle : chaque article enregistré avec son vecteur, remplacement complet de l'ancien index, dimension incorrecte refusée. |
+| `tests/integration/test_index.py` | Reconstruction de l'index avec le faux modèle : chaque article enregistré avec son vecteur, remplacement complet de l'ancien index, chaque chargement enregistré dans `index_runs` sans effacer l'historique, dimension incorrecte refusée. |
 
 ## Configuration du dépôt
 

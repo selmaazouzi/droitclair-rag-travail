@@ -3,7 +3,7 @@
     python -m ingestion.cli fetch [--date YYYY-MM-DD]   # Légifrance API -> data/
     python -m ingestion.cli index                       # data/ -> vectors -> PostgreSQL
 
-Only `fetch` uses the network.
+Only `fetch` uses the network. Each `index` run is recorded in the `index_runs` table.
 """
 
 import argparse
@@ -32,7 +32,7 @@ async def fetch(on: date) -> int:
 
 async def index() -> int:
     settings = get_settings()
-    articles = load_code_travail(snapshot_dir(settings.data_dir))
+    snapshot = load_code_travail(snapshot_dir(settings.data_dir))
     embedder = SentenceTransformerEmbedder(
         settings.embedding_model,
         device=settings.embedding_device,
@@ -40,10 +40,19 @@ async def index() -> int:
     )
     try:
         async with get_sessionmaker()() as session, session.begin():
-            await rebuild_index(session, articles, embedder)
+            run = await rebuild_index(
+                session, snapshot.articles, embedder, code_version=snapshot.code_version
+            )
     finally:
         await dispose_engine()
-    print(f"{len(articles)} articles indexed with {embedder.model_name}")
+    print(
+        f"Run {run.id}: {run.article_count} articles (Code du travail version of "
+        f"{run.code_version}) indexed with {run.embedding_model} on {run.device}\n"
+        f"  vectors: {run.embedding_dim} numbers, {run.vector_bytes / 1024:.1f} KB each\n"
+        f"  storage: {run.article_bytes / 1024:.1f} KB per article, "
+        f"{run.table_bytes / 1024**2:.1f} MB in total\n"
+        f"  time:    {run.duration_s:.0f} s, of which {run.embedding_s:.0f} s embedding"
+    )
     return 0
 
 

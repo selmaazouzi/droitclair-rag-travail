@@ -15,6 +15,11 @@ class Embedder(Protocol):
     @property
     def dimension(self) -> int: ...
 
+    @property
+    def device(self) -> str:
+        """Where the model runs: "mps", "cuda" or "cpu"."""
+        ...
+
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         """One unit-length vector per text (cosine similarity = dot product)."""
         ...
@@ -57,6 +62,10 @@ class SentenceTransformerEmbedder:
     @property
     def dimension(self) -> int:
         return self._dimension
+
+    @property
+    def device(self) -> str:
+        return str(self._model.device.type)
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         vectors = self._model.encode_document(
