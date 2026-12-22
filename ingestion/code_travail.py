@@ -130,7 +130,7 @@ def snapshot_dir(data_dir: Path) -> Path:
     return data_dir / "legifrance" / "code_travail"
 
 
-def _write_json(path: Path, payload: object) -> None:
+def write_json(path: Path, payload: object) -> None:
     """Write indented JSON (readable in an editor), atomically: an interrupted
     run never leaves a truncated file."""
     tmp = path.with_suffix(".tmp")
@@ -153,12 +153,12 @@ async def download_code_travail(client: LegifranceClient, dest: Path, *, on: dat
     missing = [a for a in selected if not (raw_dir / f"{a.id}.json").exists()]
 
     async def fetch(toc_article: TocArticle) -> None:
-        _write_json(raw_dir / f"{toc_article.id}.json", await client.get_article(toc_article.id))
+        write_json(raw_dir / f"{toc_article.id}.json", await client.get_article(toc_article.id))
 
     await asyncio.gather(*(fetch(a) for a in missing))
 
     # The TOC is written last: a snapshot never references articles that are not on disk.
-    _write_json(dest / "toc.json", toc)
+    write_json(dest / "toc.json", toc)
     return len(missing)
 
 

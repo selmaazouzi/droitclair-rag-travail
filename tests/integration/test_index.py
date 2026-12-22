@@ -1,6 +1,8 @@
 """Index rebuild against a real PostgreSQL + pgvector, with a fake embedding model."""
 
+import json
 from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
 
 import pytest
 from sqlalchemy import func, select
@@ -9,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.db import Article as ArticleRow
 from app.db import IndexRun
 from ingestion.code_travail import Article
-from ingestion.index import rebuild_index
+from ingestion.index import append_to_history, rebuild_index
 from tests.fakes import FakeEmbedder
 from tests.integration.helpers import article
 
@@ -67,10 +69,25 @@ async def test_each_rebuild_is_recorded_and_the_history_is_kept(session: AsyncSe
     assert second.id > first.id
     assert (second.article_count, second.embedding_model, second.device) == (2, "fake-bow", "cpu")
     assert second.total_chars == sum(len(d.text) for d in DOCS[:2])
-    assert second.embedding_dim == 1024
+    assert (second.embedding_dim, second.vector_precision) == (1024, "float32")
     assert 4 * 1024 <= second.vector_bytes <= 4 * 1024 + 8  # 4 bytes per number + header
     assert 0 < second.article_bytes < second.table_bytes
     assert 0 <= second.embedding_s <= second.duration_s
+
+
+async def test_runs_are_appended_to_the_json_history(session: AsyncSession, tmp_path: Path) -> None:
+    first = await rebuild(session, DOCS)
+    second = await rebuild(session, DOCS[:2])
+
+    append_to_history(tmp_path, first)
+    path = append_to_history(tmp_path, second)
+
+    runs = json.loads(path.read_text())
+    assert path.name == "index_runs.json"
+    assert [r["id"] for r in runs] == [first.id, second.id]  # oldest first
+    assert runs[1]["article_count"] == 2 and runs[1]["vector_bytes"] == second.vector_bytes
+    assert runs[1]["started_at"] == second.started_at.isoformat()
+    assert runs[1]["code_version"] is None
 
 
 async def test_rejects_a_model_with_the_wrong_dimension(session: AsyncSession) -> None:

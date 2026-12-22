@@ -3,7 +3,8 @@
     python -m ingestion.cli fetch [--date YYYY-MM-DD]   # Légifrance API -> data/
     python -m ingestion.cli index                       # data/ -> vectors -> PostgreSQL
 
-Only `fetch` uses the network. Each `index` run is recorded in the `index_runs` table.
+Only `fetch` uses the network. Each `index` run is recorded in the `index_runs` table
+and in `index_runs.json`, next to `toc.json`.
 """
 
 import argparse
@@ -17,7 +18,7 @@ from app.config import get_settings
 from app.db import dispose_engine, get_sessionmaker
 from app.embeddings import SentenceTransformerEmbedder
 from ingestion.code_travail import download_code_travail, load_code_travail, snapshot_dir
-from ingestion.index import rebuild_index
+from ingestion.index import append_to_history, rebuild_index
 from ingestion.legifrance import LegifranceClient
 
 
@@ -32,7 +33,8 @@ async def fetch(on: date) -> int:
 
 async def index() -> int:
     settings = get_settings()
-    snapshot = load_code_travail(snapshot_dir(settings.data_dir))
+    folder = snapshot_dir(settings.data_dir)
+    snapshot = load_code_travail(folder)
     embedder = SentenceTransformerEmbedder(
         settings.embedding_model,
         device=settings.embedding_device,
@@ -45,13 +47,16 @@ async def index() -> int:
             )
     finally:
         await dispose_engine()
+    history = append_to_history(folder, run)  # only once the index is committed
     print(
         f"Run {run.id}: {run.article_count} articles (Code du travail version of "
         f"{run.code_version}) indexed with {run.embedding_model} on {run.device}\n"
-        f"  vectors: {run.embedding_dim} numbers, {run.vector_bytes / 1024:.1f} KB each\n"
+        f"  vectors: {run.embedding_dim} numbers in {run.vector_precision}, "
+        f"{run.vector_bytes} bytes each\n"
         f"  storage: {run.article_bytes / 1024:.1f} KB per article, "
         f"{run.table_bytes / 1024**2:.1f} MB in total\n"
-        f"  time:    {run.duration_s:.0f} s, of which {run.embedding_s:.0f} s embedding"
+        f"  time:    {run.duration_s:.0f} s, of which {run.embedding_s:.0f} s embedding\n"
+        f"  history: table index_runs and {history}"
     )
     return 0
 

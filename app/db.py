@@ -54,6 +54,7 @@ class IndexRun(Base):
     total_chars: Mapped[int] = mapped_column(Integer)  # text embedded, all articles
     embedding_model: Mapped[str] = mapped_column(Text)
     embedding_dim: Mapped[int] = mapped_column(Integer)  # numbers per vector
+    vector_precision: Mapped[str] = mapped_column(Text)  # storage of each number: "float32"...
     device: Mapped[str] = mapped_column(Text)  # "mps", "cuda" or "cpu"
     vector_bytes: Mapped[int] = mapped_column(Integer)  # size of one stored vector
     article_bytes: Mapped[int] = mapped_column(Integer)  # average stored size per article
